@@ -153,20 +153,53 @@ internal fun CommentRow(row: JSONObject, children: Map<String,List<JSONObject>>,
     var expanded by rememberSaveable(id){mutableStateOf(false)}
     val parts = row.optJSONArray("body").objects()
     val long = parts.sumOf { it.optString("text").length } > 800
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         val author=row.optJSONObject("author")
         val name=author?.optString("name").orEmpty()
-        FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            author?.optString("avatar")?.takeIf { it.isNotEmpty() }?.let { avatar ->
-                OnlinePicture(images,avatar,name,prefs,modifier=Modifier.size(28.dp))
+        Surface(
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    author?.optString("avatar")?.takeIf { it.isNotEmpty() }?.let { avatar ->
+                        OnlinePicture(images,avatar,name,prefs,modifier=Modifier.size(24.dp),naturalFit=true)
+                    }
+                    Text(
+                        name.ifBlank { prefs.tr("匿名") },
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    for (badge in author?.optJSONArray("badges").strings()) {
+                        Surface(
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Text(
+                                badge,
+                                Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
+                }
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    row.optString("date").takeIf { it.isNotBlank() }?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    (row.opt("likes") as? Number)?.let {
+                        Text("♡ $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    (row.opt("rating") as? Number)?.let {
+                        Text("☆ $it/5", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
-            Text(name.ifBlank { prefs.tr("匿名") },style=MaterialTheme.typography.labelLarge)
-            for (badge in author?.optJSONArray("badges").strings()) Text(badge,style=MaterialTheme.typography.labelSmall)
-        }
-        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            row.optString("date").takeIf { it.isNotBlank() }?.let { Text(it,style=MaterialTheme.typography.bodySmall) }
-            (row.opt("likes") as? Number)?.let { Text("♡ $it",style=MaterialTheme.typography.bodySmall) }
-            (row.opt("rating") as? Number)?.let { Text("☆ $it/5",style=MaterialTheme.typography.bodySmall) }
         }
         if(ancestors.isEmpty()) (row.opt("parentId") as? String)?.takeIf { it.isNotEmpty() }?.let {
             Text(prefs.tr("回复 #{id}",mapOf("id" to it)),style=MaterialTheme.typography.labelSmall)
@@ -184,8 +217,12 @@ internal fun CommentRow(row: JSONObject, children: Map<String,List<JSONObject>>,
                     "text","quote" -> RemoteText(text,translating,prefs)
                     "image" -> {
                         val address = part.getString("url")
-                        OnlinePicture(images,address,text,prefs,modifier=Modifier.sizeIn(maxWidth=360.dp,maxHeight=240.dp),
-                            failureContent={ TextButton(onClick={onLink(address)}) { Text(prefs.tr("查看图片")) } })
+                        OnlinePicture(
+                            images, address, text, prefs,
+                            modifier = Modifier.padding(vertical = 2.dp),
+                            naturalFit = true,
+                            failureContent = { TextButton(onClick = { onLink(address) }) { Text(prefs.tr("查看图片")) } },
+                        )
                     }
                     "link" -> TextButton(onClick={onLink(part.optString("url"))}){Text(text.ifBlank { part.optString("url") })}
                 }

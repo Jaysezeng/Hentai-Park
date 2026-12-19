@@ -46,7 +46,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun OnlinePicture(images:SourceImages?,url:String,title:String,prefs:ReaderPreferences,cover:Boolean=false,sourceBlurred:Boolean=false,
                           modifier:Modifier=Modifier,expanded:Boolean=false,onZoom:(Boolean)->Unit={},onStep:(Int)->Unit={},thumb:JSONObject?=null,
-                          origin:CoverOrigin?=null,failureContent:(@Composable ()->Unit)?=null) {
+                          origin:CoverOrigin?=null,naturalFit:Boolean=false,failureContent:(@Composable ()->Unit)?=null) {
     val anchor = origin?.takeIf { cover && !prefs.blurCovers && !sourceBlurred && thumb == null && it.key.url == url }
     val memory = LocalDecodedCovers.current
     var attempt by remember(url){mutableIntStateOf(0)}
@@ -90,6 +90,24 @@ internal fun OnlinePicture(images:SourceImages?,url:String,title:String,prefs:Re
             }
             cover->{
                 LoadedCover(bitmap, title, prefs, sourceBlurred, origin?.detail == true || result?.reused == true)
+            }
+            naturalFit->{
+                val isEmoji = remember(url, bitmap) {
+                    Regex("/(?:smile|smilies|emoji|emote|sticker|face)/|images/post/smile|twemoji", RegexOption.IGNORE_CASE).containsMatchIn(url) ||
+                        (bitmap.width <= 128 && bitmap.height <= 128)
+                }
+                val maxW = if (isEmoji) 36.dp else 260.dp
+                val maxH = if (isEmoji) 36.dp else 220.dp
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val natW = with(density) { bitmap.width.toDp() }.coerceAtLeast(20.dp)
+                val natH = with(density) { bitmap.height.toDp() }.coerceAtLeast(20.dp)
+                val scale = minOf(1f, maxW.value / natW.value, maxH.value / natH.value)
+                androidx.compose.foundation.Image(
+                    bitmap.asImageBitmap(),
+                    title,
+                    Modifier.size((natW.value * scale).dp, (natH.value * scale).dp),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                )
             }
             else->ArticleBitmap(bitmap,title,expanded,onZoom,onStep,8f)
         }

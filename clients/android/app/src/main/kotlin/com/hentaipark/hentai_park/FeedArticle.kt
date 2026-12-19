@@ -5,6 +5,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -16,6 +17,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -217,16 +219,54 @@ internal fun FeedArticle(
         // 系统大字对不同字号采用非线性缩放。正文行高跟随实际字级，字距使用布局单位。
         body.copy(lineHeight = 1.65.em, letterSpacing = body.letterSpacing.value.dp.toSp())
     }
+    val authorMetaLine = remember(blocks) {
+        blocks.firstOrNull()?.takeIf { it.optString("type") == "text" && it.optString("text").startsWith("作者：") }
+            ?.optString("text")
+    }
+    val contentBlocks = remember(blocks, authorMetaLine) {
+        if (authorMetaLine != null && blocks.size > 1) blocks.drop(1) else blocks
+    }
+    val uploadedText = detail.optString("uploaded").takeIf(String::isNotBlank)
     LazyColumn(state = list, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
         item(key = "title") {
-            RemoteText(title, translating, prefs, MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.Serif))
-            detail.optString("uploaded").takeIf(String::isNotBlank)?.let {
-                Spacer(Modifier.height(8.dp))
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    RemoteText(
+                        title,
+                        translating,
+                        prefs,
+                        MaterialTheme.typography.titleLarge.copy(
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 1.35.em,
+                        ),
+                    )
+                    if (authorMetaLine != null || uploadedText != null) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        if (authorMetaLine != null) {
+                            Text(
+                                authorMetaLine,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (uploadedText != null) {
+                            Text(
+                                uploadedText,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(16.dp))
         }
-        itemsIndexed(blocks) { _, block ->
+        itemsIndexed(contentBlocks) { _, block ->
             when (val type = block.optString("type")) {
                 "text" -> {
                     RemoteText(block.optString("text"), translating, prefs,

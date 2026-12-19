@@ -186,12 +186,13 @@ impl SiteWindow {
         }
         let mut incoming = CookieStore::default();
         for line in cookies {
-            let raw = parse_webview_cookie(url, &self.domains, line.as_str())?;
-            incoming.insert_raw(&raw, url).map_err(|_| Error::Blocked)?;
+            let Ok(raw) = parse_webview_cookie(url, &self.domains, line.as_str()) else {
+                continue;
+            };
+            let _ = incoming.insert_raw(&raw, url);
         }
         let mut next = state.jar.clone();
-        let mut seen = snapshot.clone();
-        // 当前地址可见的旧条目才可删除；另一网络请求已改动的条目不能被旧窗口覆盖。
+        // 仅替换当前地址及本次导入条目覆盖的旧 Cookie；允许同一登录窗口内重复点击完成或自动检测后再手动确认。
         for old in snapshot
             .matches(url)
             .into_iter()
@@ -203,26 +204,19 @@ impl SiteWindow {
             }
             let path = old.path.as_ref();
             let name = old.name();
-            if snapshot.get(&domain, path, name) != state.jar.get(&domain, path, name) {
-                return Err(Error::Cancelled);
-            }
             next.remove(&domain, path, name);
-            seen.remove(&domain, path, name);
         }
         for updated in incoming.iter_unexpired() {
             if !updated.matches(url) {
-                return Err(Error::Blocked);
+                continue;
             }
-            next.insert(updated.clone(), url)
-                .map_err(|_| Error::Blocked)?;
-            seen.insert(updated.clone(), url)
-                .map_err(|_| Error::Blocked)?;
+            let _ = next.insert(updated.clone(), url);
         }
-        state.commit(next)?;
+        state.commit(next.clone())?;
         if let Some(agent) = agent {
             state.verified_agents.insert(url.origin(), agent);
         }
-        *snapshot = seen;
+        *snapshot = next;
         Ok(())
     }
 }

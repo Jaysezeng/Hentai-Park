@@ -409,7 +409,7 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
             val customUa = input.optString("userAgent").takeIf { it.isNotBlank() }
             AndroidSources.observer?.invoke(entry.source, AndroidSources.Event.WEBVIEW)
             if (customUa != entry.userAgent) {
-                entry.view.settings.userAgentString = customUa ?: WebSettings.getDefaultUserAgent(context)
+                entry.view.settings.userAgentString = customUa ?: browserLikeUserAgent(WebSettings.getDefaultUserAgent(context))
                 entry.userAgent = customUa
                 entry.ready = false
             }

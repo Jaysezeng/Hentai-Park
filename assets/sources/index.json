@@ -32,7 +32,7 @@
     {
       "key": "linux_do",
       "name": "LINUX DO",
-      "version": "0.0.1",
+      "version": "0.0.2",
       "minAppVersion": "0.13.6",
       "type": "article",
       "category": "forum",

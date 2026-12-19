@@ -328,7 +328,7 @@
   Park.register({
     key: 'linux_do',
     name: 'LINUX DO',
-    version: '0.0.1',
+    version: '0.0.2',
     minAppVersion: '0.13.6',
     type: 'article',
     category: 'forum',
@@ -341,9 +341,6 @@
       mode: 'browser',
       origin: HOME,
       vpnHint: false,
-      headers: {
-        Accept: 'application/json, text/plain, */*',
-      },
     },
     media: { mode: 'native', scope: 'session', origin: HOME },
     imageHeaders: { Referer: HOME + '/' },

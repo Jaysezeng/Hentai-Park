@@ -68,6 +68,18 @@ private fun isValidCookieName(name: String): Boolean =
         c in '0'..'9' || c in 'A'..'Z' || c in 'a'..'z' || c in "!#$%&'*+-.^_`|~"
     }
 
+internal fun browserLikeUserAgent(raw: String?): String {
+    val cleaned = raw.orEmpty()
+        .replace("; wv)", ")")
+        .replace(" wv)", ")")
+        .replace(Regex("""\s+Version/[\d.]+"""), "")
+        .filter { it.code in 32..126 }
+        .trim()
+    return cleaned.ifEmpty {
+        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    }
+}
+
 internal fun WebView.siteSessionCookies(
     address: String,
     siteDomains: List<String> = emptyList(),
@@ -211,6 +223,7 @@ internal fun SiteDocumentPage(
 
     fun permitted(raw: String): Boolean {
         if (siteUrl(raw)) return true
+        if (login && grant?.active() == true && isCloudflareChallengeResource(raw)) return true
         return login && grant?.active() == true && runCatching {
             allowedSiteDocument(URI(raw), JSONObject().put("domains", org.json.JSONArray(authHosts)))
         }.getOrDefault(false)
@@ -244,6 +257,7 @@ internal fun SiteDocumentPage(
             displayZoomControls = false
             setSupportMultipleWindows(login)
             javaScriptCanOpenWindowsAutomatically = false
+            if (login) userAgentString = browserLikeUserAgent(userAgentString)
         }
         val cookieManager = view.compatCookieManager()
         cookieManager.setAcceptCookie(true)
@@ -334,7 +348,12 @@ internal fun SiteDocumentPage(
         try {
             check(withContext(Dispatchers.IO) { WebViewProxy.apply(prefs.proxy) })
             if (!useMultiProfile) clearDefaultWebViewSession()
-            current.userAgent()?.let { view.settings.userAgentString = it }
+            val explicitUa = current.userAgent()
+            if (explicitUa != null) {
+                view.settings.userAgentString = explicitUa
+            } else if (login) {
+                view.settings.userAgentString = browserLikeUserAgent(view.settings.userAgentString)
+            }
             val manager = view.compatCookieManager()
             manager.setAcceptCookie(true)
             val rows = withContext(Dispatchers.IO) { current.forWebview() }
@@ -344,9 +363,12 @@ internal fun SiteDocumentPage(
                 }
             }
             runCatching { manager.flush() }
-            val headers = current.requestHeaders()
+            // 登录页始终使用浏览器原生 HTML 请求头，避免把接口用的 Accept: application/json 带入登录网页导致打不开或拦截跳转。
+            val headers = if (login) emptyMap() else current.requestHeaders()
             hasRequestHeaders = headers.isNotEmpty()
-            if (current.active()) view.loadUrl(address, headers)
+            if (current.active()) {
+                if (headers.isEmpty()) view.loadUrl(address) else view.loadUrl(address, headers)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -364,7 +386,7 @@ internal fun SiteDocumentPage(
         scope.launch {
             try {
                 val cookieInfo = view.siteSessionCookies(actual, siteDomains, listOfNotNull(cookieUrl))
-                val userAgent = view.settings.userAgentString
+                val userAgent = browserLikeUserAgent(view.settings.userAgentString)
                 if (!stillActive()) return@launch
                 val status = sourceCall(context, prefs.proxy) { s, r ->
                     current.finishVerification(actual, cookieInfo, userAgent)
@@ -377,8 +399,8 @@ internal fun SiteDocumentPage(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                if (reportFailure && stillActive()) notice = "站点加载失败，请重试"
+            } catch (e: Exception) {
+                if (reportFailure && stillActive()) notice = sourceMessage(e)
             } finally {
                 checking = false
             }
