@@ -30,6 +30,18 @@
       "custom": true
     },
     {
+      "key": "linux_do",
+      "name": "LINUX DO",
+      "version": "0.0.1",
+      "minAppVersion": "0.13.6",
+      "type": "article",
+      "category": "forum",
+      "file": "linux_do.js",
+      "description": "LINUX DO 社区论坛，内置人工智能与纯水等常用标签、板块浏览与楼层回帖阅读",
+      "defaultEnabled": true,
+      "custom": true
+    },
+    {
       "key": "chub",
       "name": "Chub AI",
       "version": "0.0.4",

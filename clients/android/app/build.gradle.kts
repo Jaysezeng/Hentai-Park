@@ -1,4 +1,5 @@
 import com.android.build.api.variant.FilterConfiguration
+import java.io.File
 import java.util.Properties
 import java.net.URI
 import java.security.MessageDigest
@@ -9,7 +10,7 @@ plugins {
 }
 
 val repo = rootDir.resolve("../..").canonicalFile
-val customBuild = 3
+val customBuild = 4
 val packageVersion = Regex("""(?m)^version: ([^+\s]+)\+(\d+)""")
     .find(repo.resolve("pubspec.yaml").readText())!!.groupValues
 val generated = layout.buildDirectory.dir("generated/park")
@@ -61,7 +62,7 @@ android {
         ?: customProps.getProperty("PARK_RELEASE_KEY_PASSWORD")
         ?: customProps.getProperty("keyPassword")
     val customStoreFileOnDisk = customStorePath?.let { p ->
-        val f = java.io.File(p)
+        val f = File(p)
         if (f.isAbsolute) f else repo.resolve(p)
     }
     if (customStoreFileOnDisk != null && customStoreFileOnDisk.isFile &&

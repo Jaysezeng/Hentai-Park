@@ -117,7 +117,8 @@ internal object AndroidSources {
 
 /** Android 浏览器模式的共享请求执行器，Cookie 保存在每个源独立的 WebView Profile。 */
 private class AndroidSourceBrowser(private val context: Context) : SourceBrowser {
-    private val maxEntries = 3
+    private val multiProfile = supportsMultiProfileWebView()
+    private val maxEntries = if (multiProfile) 3 else 1
     private val idleEvictMs = 30_000L
     private val handler = Handler(Looper.getMainLooper())
     // Admission is per WebView in execute(). Same-site readers share one page and queue.
@@ -191,7 +192,7 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
         val source: String,
         val mediaSession: String?,
         val view: WebView,
-        val profile: String,
+        val profile: String?,
         var origin: String? = null,
         var userAgent: String? = null,
         var lastSeedSignature: String? = null,
@@ -347,10 +348,6 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
             }
             val entryKey = baseKey
             val entry = entries[entryKey] ?: run {
-                if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                    result.complete("{\"error\":\"UNSUPPORTED\"}")
-                    return
-                }
                 evictExcess()
                 if (entries.size >= maxEntries) {
                     if (admission.none { it.result === result }) {
@@ -474,7 +471,8 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
             onDone()
             return
         }
-        val manager = WebViewCompat.getProfile(entry.view).cookieManager
+        val manager = entry.view.compatCookieManager()
+        manager.setAcceptCookie(true)
         fun seeded(success: Boolean) {
             if (closed || entries[entry.key] !== entry) return
             entry.seeding = false
@@ -489,7 +487,10 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
         if (cookies == null || cookies.length() == 0) {
             entry.seeding = true
             try {
-                manager.removeAllCookies { seeded(true) }
+                manager.removeAllCookies {
+                    runCatching { manager.flush() }
+                    seeded(true)
+                }
             } catch (_: RuntimeException) {
                 seeded(false)
             }
@@ -510,20 +511,34 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
             onDone()
             return
         }
-        var remaining = items.size
-        var allApplied = true
-        entry.seeding = true
-        fun applied(success: Boolean) {
-            if (!success) allApplied = false
-            remaining--
-            if (remaining == 0) seeded(allApplied)
-        }
-        for ((url, header) in items) {
-            try {
-                manager.setCookie(url, header) { applied(it) }
-            } catch (_: RuntimeException) {
-                applied(false)
+        fun writeAllItems() {
+            var remaining = items.size
+            var allApplied = true
+            fun applied(success: Boolean) {
+                if (!success) allApplied = false
+                remaining--
+                if (remaining == 0) {
+                    runCatching { manager.flush() }
+                    seeded(allApplied)
+                }
             }
+            for ((url, header) in items) {
+                try {
+                    manager.setCookie(url, header) { applied(it) }
+                } catch (_: RuntimeException) {
+                    applied(false)
+                }
+            }
+        }
+        entry.seeding = true
+        if (!multiProfile && entry.lastSeedSignature == null) {
+            try {
+                manager.removeAllCookies { writeAllItems() }
+            } catch (_: RuntimeException) {
+                writeAllItems()
+            }
+        } else {
+            writeAllItems()
         }
     }
 
@@ -619,12 +634,16 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
         entry.view.stopLoading()
         (entry.view.parent as? android.view.ViewGroup)?.removeView(entry.view)
         entry.view.destroy()
-        PlayerProfiles.release(entry.profile, context)
+        if (multiProfile) {
+            PlayerProfiles.releaseIfSupported(entry.profile, context)
+        } else {
+            clearDefaultWebViewSessionAsync()
+        }
     }
 
     private fun create(entryKey: String, source: String, mediaSession: String?): Entry {
         val view = WebView(context)
-        val profile = PlayerProfiles.open(view)
+        val profile = PlayerProfiles.openIfSupported(view)
         installChallengeInput(view)
         lateinit var entry: Entry
         view.visibility = View.VISIBLE
@@ -637,7 +656,9 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
             allowFileAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
-        WebViewCompat.getProfile(view).cookieManager.setAcceptThirdPartyCookies(view, false)
+        val cm = view.compatCookieManager()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(view, false)
         view.addJavascriptInterface(object {
             @JavascriptInterface
             fun finish(token: String, payload: String) {
@@ -1039,8 +1060,8 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
                 return@evaluateJavascript
             }
             entry.documentConsumed = true
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)) runCatching {
-                value.put("cookies", org.json.JSONArray(entry.view.siteSessionCookies(currentUrl)))
+            runCatching {
+                value.put("cookies", org.json.JSONArray(entry.view.siteSessionCookies(currentUrl, entry.documentDomains.strings())))
                 value.put("userAgent", entry.view.settings.userAgentString)
             }
             result.complete(value.toString())
@@ -1232,11 +1253,11 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
                         requireConfirmation(input, result, obj.optInt("status"))
                         return@handleResponse
                     }
-                    if (credentials != "omit" && WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)) {
+                    if (credentials != "omit") {
                         val finalUrl = obj.optString("url")
                         if (finalUrl.startsWith("https://")) {
                             runCatching {
-                                obj.put("cookies", org.json.JSONArray(entry.view.siteSessionCookies(finalUrl)))
+                                obj.put("cookies", org.json.JSONArray(entry.view.siteSessionCookies(finalUrl, domains.strings())))
                                 obj.put("userAgent", entry.view.settings.userAgentString)
                             }
                         }

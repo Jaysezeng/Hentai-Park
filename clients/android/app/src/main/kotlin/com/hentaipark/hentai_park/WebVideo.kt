@@ -130,11 +130,7 @@ internal fun WebVideo(target: WebPlayback, source: String, prefs: ReaderPreferen
     fun navigation(url: String, frame: Boolean) = synchronized(active) {
         active.get() && target.allowsNavigation(url, frame)
     }
-    val supported = remember { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }
-    if (!supported) {
-        LaunchedEffect(Unit) { onFailure("请更新 Android System WebView 后重试网页播放") }
-        return
-    }
+    val useMultiProfile = remember { supportsMultiProfileWebView() }
     var browser by remember { mutableStateOf<WebView?>(null) }
     var profile by remember { mutableStateOf<String?>(null) }
     var document by remember(target) { mutableIntStateOf(0) }
@@ -217,7 +213,7 @@ internal fun WebVideo(target: WebPlayback, source: String, prefs: ReaderPreferen
             val view = this
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             try {
-                profile = PlayerProfiles.open(view)
+                profile = PlayerProfiles.openIfSupported(view)
                 installChallengeInput(view)
                 settings.apply {
                     javaScriptEnabled = true
@@ -231,7 +227,9 @@ internal fun WebVideo(target: WebPlayback, source: String, prefs: ReaderPreferen
                     setSupportMultipleWindows(true)
                     javaScriptCanOpenWindowsAutomatically = false
                 }
-                WebViewCompat.getProfile(view).cookieManager.setAcceptThirdPartyCookies(view, false)
+                val cm = view.compatCookieManager()
+                cm.setAcceptCookie(true)
+                cm.setAcceptThirdPartyCookies(view, false)
                 setDownloadListener { _, _, _, _, _ -> }
                 webChromeClient = object : WebChromeClient() {
                     override fun onShowCustomView(customView: View, callback: CustomViewCallback) {
@@ -306,7 +304,9 @@ internal fun WebVideo(target: WebPlayback, source: String, prefs: ReaderPreferen
         view.removeAllViews()
         view.destroy()
         browser = null
-        profile?.let { PlayerProfiles.release(it, view.context.applicationContext) }
+        if (useMultiProfile) {
+            PlayerProfiles.releaseIfSupported(profile, view.context.applicationContext)
+        }
     }, modifier = Modifier.fillMaxSize())
     fullscreenView?.let { customView ->
         AndroidView(factory = { context ->

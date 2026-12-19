@@ -129,7 +129,7 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
     }
     var confirmed by mutableStateOf(data.optBoolean("adultConfirmed"))
         private set
-    var mode by mutableIntStateOf(data.optInt("themeMode", 2))
+    var mode by mutableIntStateOf(data.optInt("themeMode", 0))
         private set
     suspend fun theme(value: Int) { save("themeMode", value); mode = value }
     var accentSeed by mutableLongStateOf(data.optLong("seedColor", 0xFFC96442))
