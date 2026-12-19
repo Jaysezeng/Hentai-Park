@@ -29,6 +29,7 @@
   "downloadTaskConcurrency": {"range": [1, 8], "integer": true},
   "downloadWifiOnly": "bool",
   "gridColumns": {"choices": [0, 2, 3, 4]},
+  "hideUnselectedDomainTabs": "bool",
   "historyDisplay": {"choices": ["grid", "list"]},
   "historyLimit": {"range": [0, 100000], "integer": true},
   "homeCategories": "strings",

@@ -119,12 +119,32 @@ pub fn seed(
             .unwrap()
             .iter()
             .any(|k| k == key)
-            || list["sources"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|r| r["key"] == key)
         {
+            continue;
+        }
+        let is_custom = entry.get("custom").and_then(Value::as_bool).unwrap_or(false);
+        if let Some(existing) = list["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["key"] == key)
+            .cloned()
+        {
+            if is_custom
+                && existing["origin"].as_str() == Some("builtin")
+                && existing["version"].as_str() != Some(version)
+            {
+                let bytes = asset(&name).ok_or(Error::IoFailure)?;
+                if !bytes.is_empty() && bytes.len() <= 4 * 1024 * 1024 {
+                    put(&dir, &name, Some(&bytes))?;
+                    let mut updated = existing;
+                    updated["version"] = json!(version);
+                    updated["sha256"] = json!(format!("{:x}", Sha256::digest(bytes)));
+                    updated["custom"] = json!(true);
+                    replace_record(&mut list, key, Some(&updated), None)?;
+                    changed = true;
+                }
+            }
             continue;
         }
         let bytes = asset(&name).ok_or(Error::IoFailure)?;
@@ -145,8 +165,15 @@ pub fn seed(
         let order = meta
             .and_then(|m| m["order"].as_i64())
             .unwrap_or(list["sources"].as_array().unwrap().len() as i64);
-        let row = json!({"key":key,"origin":"builtin","url":"","version":version,"sha256":format!("{:x}",Sha256::digest(bytes)),
-            "enabled":meta.is_none_or(|m|m["enabled"]!=false),"order":order});
+        let default_enabled = entry
+            .get("defaultEnabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let mut row = json!({"key":key,"origin":"builtin","url":"","version":version,"sha256":format!("{:x}",Sha256::digest(bytes)),
+            "enabled":meta.map_or(default_enabled, |m|m["enabled"]!=false),"order":order});
+        if is_custom {
+            row["custom"] = json!(true);
+        }
         replace_record(&mut list, key, Some(&row), None)?;
         changed = true;
     }

@@ -464,7 +464,7 @@ impl SourceService {
         let list = self.catalog.management(&budget(&request))?;
         let mut items = Vec::new();
         for old in list["sources"].as_array().unwrap() {
-            if !park_storage::plugins::is_official(old) {
+            if !park_storage::plugins::is_official(old) || old["custom"] == true {
                 continue;
             }
             let entry = entries.get(value(old, "key")?);

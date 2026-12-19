@@ -126,13 +126,15 @@ internal fun AppLockChoice(prefs: ReaderPreferences, enabled: Boolean, save: (Bo
     }
 }
 
+internal val defaultHomeCategories = setOf("forum", "doujin", "anime", "other", "feed")
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun OnboardingSetup(prefs: ReaderPreferences) {
     val scope = rememberCoroutineScope()
     val domains = remember(prefs.domainOrder) { uniffi.park_ffi.discoveryDomains(prefs.domainOrder, "all", "all") }
     var interests by rememberSaveable { mutableStateOf(false) }
-    var selected by rememberSaveable { mutableStateOf(ArrayList(domains.filter { prefs.homeCategories.isEmpty() || it in prefs.homeCategories })) }
+    var selected by rememberSaveable { mutableStateOf(ArrayList(domains.filter { if (prefs.homeCategories.isEmpty()) it in defaultHomeCategories else it in prefs.homeCategories })) }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     fun save(action: suspend () -> Unit) {
@@ -150,7 +152,7 @@ internal fun OnboardingSetup(prefs: ReaderPreferences) {
         secondary = {
             if (interests) {
                 OnboardingSecondary(prefs.tr("返回"), !saving) { interests = false }
-                OnboardingSecondary(prefs.tr("跳过"), !saving) { save { prefs.finishOnboarding(emptySet()) } }
+                OnboardingSecondary(prefs.tr("跳过"), !saving) { save { prefs.finishOnboarding(defaultHomeCategories) } }
             }
         },
         actions = {

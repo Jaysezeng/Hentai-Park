@@ -53,7 +53,9 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
     var confirmHomeTranslation by rememberSaveable { mutableStateOf(false) }
     if (confirmHomeTranslation) PageTranslationSheet(prefs, shelves.translation, { confirmHomeTranslation=false }) { shelves.translation=it }
     var homeScopeSheet by rememberSaveable { mutableStateOf(false) }
-    if (homeScopeSheet) HomeScopeSheet(prefs, homeDomain, { homeDomain = it }) { homeScopeSheet = false }
+    var homeDomainEditor by rememberSaveable { mutableStateOf(false) }
+    if (homeScopeSheet) HomeScopeSheet(prefs, homeDomain, { homeDomain = it }, { homeDomainEditor = true }) { homeScopeSheet = false }
+    if (homeDomainEditor) HomeDomainEditorSheet(prefs, shelves.catalog.orEmpty(), homeDomain, { homeDomain = it }) { homeDomainEditor = false }
     val domainStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var history by rememberSaveable { mutableStateOf(false) }
     var globalHistory by rememberSaveable { mutableStateOf(false) }
@@ -575,6 +577,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                         onReverseSearch = openReverseSearch,
                         onSearch = openSearch,
                         onOpenScope = { homeScopeSheet = true },
+                        onEditDomains = { homeDomainEditor = true },
                         onSubscriptions = { subscriptions = true },
                         onAllSites = openAllSites.takeIf { homeDomain.isNotEmpty() },
                         onHistory = { openHistory(global = true) },
@@ -590,6 +593,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                         prefs = prefs,
                         current = homeDomain,
                         openScope = { homeScopeSheet = true },
+                        openEditDomains = { homeDomainEditor = true },
                         openAllSites = openAllSites,
                     ) { homeDomain = it }
                 }

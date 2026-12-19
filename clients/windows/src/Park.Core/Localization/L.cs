@@ -199,6 +199,7 @@ public static partial class L
 
     public static string DomainDisplayName(string category) => category switch
     {
+        "forum" => Tr("社区论坛"),
         "feed" => Tr("吃瓜"),
         "gallery" => Tr("三次元美图"),
         "illustration" => Tr("二次元美图"),

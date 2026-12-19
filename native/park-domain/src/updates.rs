@@ -1,7 +1,7 @@
 use semver::Version;
 use serde_json::Value;
 
-const GITHUB: &str = "https://github.com/twobirdsfly/Hentai-Park/releases";
+const GITHUB: &str = "https://github.com/Jaysezeng/Hentai-Park/releases";
 #[derive(Debug)]
 pub struct InvalidRelease;
 #[derive(Clone)]
@@ -44,9 +44,10 @@ impl Release {
             Value::String(s) => s,
             _ => return Err(InvalidRelease),
         };
+        current.pre = semver::Prerelease::EMPTY;
         current.build = semver::BuildMetadata::EMPTY;
         version.build = semver::BuildMetadata::EMPTY;
-        if version == current {
+        if version <= current {
             return Ok(None);
         }
         let assets = payload["assets"]

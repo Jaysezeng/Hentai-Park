@@ -56,10 +56,13 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
     var saving by remember { mutableStateOf(false) }
     var probe by remember { mutableStateOf<Job?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
+    var confirmPreset by remember { mutableStateOf(false) }
     var categories by rememberSaveable { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
     var dragged by remember { mutableStateOf<String?>(null) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var statusFilter by rememberSaveable { mutableStateOf("all") }
     var checking by remember { mutableStateOf(false) }
     var managing by rememberSaveable { mutableStateOf(false) }
     var updateNotice by remember { mutableStateOf<String?>(null) }
@@ -67,9 +70,9 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
     fun identity(site: JSONObject) = site.getString("key") to
         site.optString("sha256").ifEmpty { site.optString("installGeneration", site.optString("version")) }
     fun info(site: JSONObject) = descriptions[identity(site)] ?: bundled[site.getString("key")]
-    LaunchedEffect(sites, category) {
-        if (category == null) return@LaunchedEffect
-        // 筛选前也要读取屏外第三方站点的分类。
+    LaunchedEffect(sites, category, searchQuery) {
+        if (category == null && searchQuery.isBlank()) return@LaunchedEffect
+        // 筛选或搜索前也要读取屏外第三方站点的名称和分类。
         for (site in sites) {
             val key = identity(site)
             if (key in descriptions) continue
@@ -81,7 +84,25 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
             catch (_: Exception) { /* 无法加载的站点保留在全部列表中。 */ }
         }
     }
-    val visibleSites = if (category == null) sites else sites.filter { (info(it)?.optString("category") ?: "other") == category }
+    val trimmedQuery = searchQuery.trim()
+    val visibleSites = sites.filter { site ->
+        val id = site.getString("key")
+        val meta = info(site)
+        val cat = meta?.optString("category") ?: "other"
+        val catLabel = domainNames[cat]?.let(prefs::tr).orEmpty()
+        val name = meta?.optString("name")?.takeIf(String::isNotBlank) ?: id
+        val desc = bundled[id]?.optString("description").orEmpty()
+        val enabled = site.optBoolean("enabled", true)
+        val catOk = category == null || cat == category
+        val statusOk = when (statusFilter) {
+            "enabled" -> enabled
+            "disabled" -> !enabled
+            else -> true
+        }
+        val queryOk = trimmedQuery.isEmpty() || name.contains(trimmedQuery, true) ||
+            id.contains(trimmedQuery, true) || catLabel.contains(trimmedQuery, true) || desc.contains(trimmedQuery, true)
+        catOk && statusOk && queryOk
+    }
     val order = prefs.displayOrder
     LaunchedEffect(revision) {
         loading = true
@@ -202,6 +223,13 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
             Icon(painterResource(R.drawable.add_action), prefs.tr("添加站点"))
         }
     }) {
+        val canReorder = canEdit && trimmedQuery.isEmpty() && statusFilter == "all"
+        ParkSearchInput(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            hint = prefs.tr("搜索站点名称、标识或分类"),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = ParkGap.page, vertical = 4.dp),
+        )
         Row(Modifier.fillMaxWidth().pageGutter().horizontalScroll(filters),
             horizontalArrangement = Arrangement.spacedBy(ParkGap.s), verticalAlignment = Alignment.CenterVertically) {
             fun filter(next: String?) {
@@ -213,15 +241,23 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
             ParkTab(prefs.tr("全部"), category == null) { filter(null) }
             for (domain in domains) ParkTab(prefs.tr(domainNames[domain] ?: domain), category == domain) { filter(domain) }
         }
-        FlowRow(Modifier.fillMaxWidth().padding(horizontal = ParkGap.page), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = ParkGap.page),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            listOf("all" to "全部", "enabled" to "启用", "disabled" to "已停用").forEach { (key, label) ->
+                ParkFilterChip(statusFilter == key, { statusFilter = key }, { Text(prefs.tr(label)) })
+            }
             ParkTool(prefs.tr("批量操作"), R.drawable.select_action, canEdit && !checking && sites.isNotEmpty()) { managing = true }
+            ParkTool(prefs.tr("恢复默认启停"), R.drawable.restore_order, canEdit && !checking && sites.isNotEmpty()) { confirmPreset = true }
             ParkTool(prefs.tr("站点设置"), R.drawable.tune) { settings = true }
             if (probe != null) ParkTool(prefs.tr("取消探测"), R.drawable.close_action) { probe?.cancel() }
         }
         if (probe != null || checking || (loading && sites.isEmpty())) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (failed) Failure("站点加载失败，请重试", prefs::tr) { failed = false; revision++ }
         LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            if (visibleSites.size > 1) item {
+            if (visibleSites.size > 1 && canReorder) item {
                 Text(prefs.tr("拖动修改保存的站点顺序。测速只临时调整显示，恢复原显示顺序后按此排列。"),
                     Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -248,9 +284,9 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
                 Surface(color=if(dragged==id) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface) {
                     val categoryLabel=info?.optString("category")?.let { domainNames[it] }?.let(prefs::tr)
                     val subtitle=if(phone) listOfNotNull(
+                        id.takeIf { name != id },
                         site.optString("version").takeIf(String::isNotBlank)?.let { "v$it" },categoryLabel,
                         when(site.optString("origin")) { "builtin" -> prefs.tr("内置"); "official" -> prefs.tr("官方"); else -> null },
-                        site.optString("sha256").take(8).takeIf(String::isNotBlank)
                     ).joinToString(" · ") else listOfNotNull(id.takeIf { name != id },
                         site.optString("version").takeIf(String::isNotBlank), categoryLabel).joinToString(" · ")
                     val tools:@Composable ()->Unit = {
@@ -263,18 +299,18 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
                                     }
                                 }
                             }, enabled=!saving && probe == null)
-                            Box(Modifier.size(48.dp), contentAlignment=Alignment.Center) {
-                                OrderHandle(list,id,canEdit,prefs.tr("排序")+" "+name,
+                            if (canReorder) Box(Modifier.size(48.dp), contentAlignment=Alignment.Center) {
+                                OrderHandle(list,id,canReorder,prefs.tr("排序")+" "+name,
                                     moving={ active -> if (active) dragged=id else if (dragged==id) dragged=null }) {
                                     target -> (target as? String)?.let { move(id,it) }
                                 }
-                            }
+                            } else Spacer(Modifier.width(8.dp))
                         }
                     }
                     val openSite=Modifier.clickable(enabled=!saving && probe==null) { selected=id }.semantics {
                         customActions = buildList {
-                            if (canEdit && i>0) add(CustomAccessibilityAction(prefs.tr("上移")) { move(id,visibleSites[i-1].getString("key")); true })
-                            if (canEdit && i+1<visibleSites.size) add(CustomAccessibilityAction(prefs.tr("下移")) { move(id,visibleSites[i+1].getString("key")); true })
+                            if (canReorder && i>0) add(CustomAccessibilityAction(prefs.tr("上移")) { move(id,visibleSites[i-1].getString("key")); true })
+                            if (canReorder && i+1<visibleSites.size) add(CustomAccessibilityAction(prefs.tr("下移")) { move(id,visibleSites[i+1].getString("key")); true })
                         }
                     }
                     if (phone) SitePhoneTile(name, subtitle, modifier = openSite,
@@ -285,6 +321,29 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
             }
         }
     }
+    if (confirmPreset) AlertDialog(
+        onDismissRequest = { confirmPreset = false },
+        title = { Text(prefs.tr("恢复默认启停")) },
+        text = { Text(prefs.tr("将按预设启用精选站点并停用其余内置站点（保留收藏、历史和登录状态），是否继续？")) },
+        dismissButton = { TextButton(onClick = { confirmPreset = false }) { Text(prefs.tr("取消")) } },
+        confirmButton = {
+            TextButton(onClick = {
+                confirmPreset = false
+                write {
+                    sourceCall(context, prefs.proxy) { s, r ->
+                        val indexEntries = context.assets.open("sources/index.json").bufferedReader().use { JSONObject(it.readText()) }
+                            .getJSONArray("sources").objects()
+                        val installedKeys = sites.map { it.getString("key") }.toSet()
+                        val toEnable = indexEntries.filter { it.optBoolean("defaultEnabled", true) && it.getString("key") in installedKeys }.map { it.getString("key") }
+                        val toDisable = indexEntries.filter { !it.optBoolean("defaultEnabled", true) && it.getString("key") in installedKeys }.map { it.getString("key") }
+                        if (toEnable.isNotEmpty()) s.editPlugins(toEnable, "enable", null, r)
+                        if (toDisable.isNotEmpty()) s.editPlugins(toDisable, "disable", null, r)
+                        (toEnable + toDisable).forEach { HomeSnapshots.invalidate(context, it) }
+                    }
+                }
+            }) { Text(prefs.tr("确定")) }
+        },
+    )
     if (confirmReset) AlertDialog(onDismissRequest={confirmReset=false},title={Text(prefs.tr("恢复站点默认顺序"))},
         text={Text(prefs.tr("将替换当前手动排列的站点顺序，是否继续？"))}, dismissButton={TextButton(onClick={confirmReset=false}){Text(prefs.tr("取消"))}},
         confirmButton={TextButton(onClick={

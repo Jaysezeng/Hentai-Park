@@ -26,6 +26,7 @@ migrate_working_dir/
 !.env.example
 !.env.sample
 key.properties
+keystore.properties
 *.keystore
 *.jks
 *.p12

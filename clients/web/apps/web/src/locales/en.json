@@ -2137,5 +2137,6 @@
   "静音": "Mute",
   "取消静音": "Unmute",
   "本地离线": "Offline",
-  "本地离线文件不可用，已自动切换在线源": "Local offline files are unavailable; switched to online source automatically"
+  "本地离线文件不可用，已自动切换在线源": "Local offline files are unavailable; switched to online source automatically",
+  "社区论坛": "Forums"
 }

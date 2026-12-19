@@ -14,10 +14,10 @@ public static class PublicContract
 
     public static IReadOnlyList<string> SourceTypes { get; } = ["comic", "video", "voice", "novel", "tavern", "game", "article"];
     public static IReadOnlyList<string> MediaKinds { get; } = ["comic", "video", "voice", "novel", "tavern", "game", "article", "mixed", "unknown"];
-    public static IReadOnlyList<string> Categories { get; } = ["feed", "gallery", "illustration", "doujin", "anime", "jav", "adult", "shortvideo", "aiDrama", "recording", "live", "asmr", "novel", "tavern", "onlineGame", "game", "other"];
+    public static IReadOnlyList<string> Categories { get; } = ["forum", "feed", "gallery", "illustration", "doujin", "anime", "jav", "adult", "shortvideo", "aiDrama", "recording", "live", "asmr", "novel", "tavern", "onlineGame", "game", "other"];
     public static IReadOnlyList<string> ReverseSearchCategories { get; } = ["general", "gallery", "anime", "jav"];
 
-    public static IReadOnlyList<string> DefaultDomainOrder { get; } = ["feed", "gallery", "illustration", "doujin", "anime", "jav", "adult", "shortvideo", "aiDrama", "recording", "live", "asmr", "novel", "tavern", "onlineGame", "game", "other"];
+    public static IReadOnlyList<string> DefaultDomainOrder { get; } = ["forum", "doujin", "anime", "other", "feed", "gallery", "illustration", "jav", "adult", "shortvideo", "aiDrama", "recording", "live", "asmr", "novel", "tavern", "onlineGame", "game"];
     public static IReadOnlySet<string> TwoDDomains { get; } = new HashSet<string>(StringComparer.Ordinal) { "doujin", "anime", "illustration", "game" };
     public static IReadOnlySet<string> ThreeDDomains { get; } = new HashSet<string>(StringComparer.Ordinal) { "gallery", "aiDrama", "jav", "adult", "shortvideo", "recording", "live", "novel" };
     public static IReadOnlySet<string> ImageMediaDomains { get; } = new HashSet<string>(StringComparer.Ordinal) { "doujin", "gallery", "illustration" };

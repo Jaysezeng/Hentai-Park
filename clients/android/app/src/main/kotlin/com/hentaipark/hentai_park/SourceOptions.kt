@@ -24,6 +24,25 @@ import uniffi.park_ffi.SiteAccount
 // 站点设置允许用 options 作为 values 的别名，两处显示共用同一份选项。
 private fun JSONObject.settingChoices() = (optJSONArray("values") ?: optJSONArray("options")).objects()
 
+private fun resolveLoginUrl(account: JSONObject, site: JSONObject?, options: JSONObject): String {
+    val raw = account.optString("loginUrl").trim()
+    if (raw.isEmpty()) return ""
+    val mirror = options.optJSONObject("values")?.optString("mirror")?.trim().orEmpty()
+    if (mirror.startsWith("https://", ignoreCase = true) && site != null) {
+        val rewritten = runCatching {
+            val base = java.net.URI(raw)
+            val alt = java.net.URI(mirror)
+            if (allowedSiteDocument(alt, site) && !alt.host.equals(base.host, ignoreCase = true)) {
+                val path = base.rawPath.orEmpty().ifEmpty { "/" }
+                val query = base.rawQuery?.let { "?$it" }.orEmpty()
+                "https://${alt.host}$path$query"
+            } else raw
+        }.getOrDefault(raw)
+        return rewritten
+    }
+    return raw
+}
+
 @Composable
 internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()->Unit)?=null,promptManaged:Boolean=false,
     openLogin:Boolean=false,disabled:Boolean=false,onSourceChanged:()->Unit={},leave:()->Unit){
@@ -109,10 +128,10 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
         if (pendingLogin && !busy && error == null && account != null) {
             pendingLogin = false
             if (!managedActive && state?.loggedIn != true) {
-                val url = account.optString("loginUrl")
+                val url = resolveLoginUrl(account, manifest, options)
                 when {
-                    account.optJSONArray("fields").objects().isNotEmpty() -> signing = true
                     url.isNotBlank() -> { webLogin = true; document = url }
+                    account.optJSONArray("fields").objects().isNotEmpty() -> signing = true
                 }
             }
         }
@@ -164,14 +183,19 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
                                 Text(prefs.tr(if(busy) "正在准备专用账号…" else "重试专用账号"))
                             }
                         }else if(fields.isNotEmpty() || account.optString("loginUrl").isNotBlank()){
-                            val loginUrl=account.optString("loginUrl")
+                            val loginUrl=resolveLoginUrl(account, manifest, options)
                             Text(prefs.tr("登录信息会发送给原站，登录会话会保存在本机。"))
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if(loginUrl.isNotBlank()) ParkTool(prefs.tr("网页登录"), R.drawable.settings_network, !busy) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if(loginUrl.isNotBlank()) Button(enabled=!busy, onClick={
                                     webLogin=true
                                     document=loginUrl
+                                }) { Text(prefs.tr("网页登录")) }
+                                if(fields.isNotEmpty()) OutlinedButton(enabled=!busy, onClick={ signing = true }) {
+                                    Text(prefs.tr(if (account.optString("type") == "cookies") "手动导入 Cookie" else "登录"))
                                 }
-                                if(fields.isNotEmpty()) ParkTool(prefs.tr("登录"), R.drawable.nav_account, !busy) { signing = true }
                             }
                         }
                     }
@@ -239,23 +263,33 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
             signing = false
             if (openLogin) leave()
         }
+        val loginUrlForDialog = resolveLoginUrl(account, manifest, options)
         AlertDialog(onDismissRequest=dismissLogin,title={Text(label(account.optString("title").ifBlank{"登录"}))},text={
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text(prefs.tr("登录信息会发送给原站，登录会话会保存在本机。"))
                 account.optString("hint").takeIf{it.isNotBlank()}?.let{Text(label(it))}
-                TextButton(onClick={
-                    try {
-                        val raw=context.getSystemService(android.content.ClipboardManager::class.java).primaryClip?.takeIf{it.itemCount>0}?.getItemAt(0)?.text?.toString().orEmpty()
-                        val keys=fields.map {it.getString("key")}
-                        val values=pastedAccountFields(raw,keys,account.optString("type"))
-                        if(values.isEmpty()) warning=when(account.optString("type")) {
-                            "cookies"->"没有在剪贴板里识别到 Cookie";"session"->"授权会话格式无效";else->"没有在剪贴板里识别到账号和密码"
-                        } else {
-                            input.putAll(values);warning=null
-                            if(fields.all{it.optBoolean("optional") || !input[it.getString("key")].isNullOrBlank()}) submit()
-                        }
-                    } catch(_:SecurityException){warning="无法读取剪贴板，请重试"}
-                }){Text(prefs.tr("从剪贴板识别"))}
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (loginUrlForDialog.isNotBlank()) {
+                        FilledTonalButton(onClick = {
+                            signing = false
+                            webLogin = true
+                            document = loginUrlForDialog
+                        }) { Text(prefs.tr("改用网页登录")) }
+                    }
+                    TextButton(onClick={
+                        try {
+                            val raw=context.getSystemService(android.content.ClipboardManager::class.java).primaryClip?.takeIf{it.itemCount>0}?.getItemAt(0)?.text?.toString().orEmpty()
+                            val keys=fields.map {it.getString("key")}
+                            val values=pastedAccountFields(raw,keys,account.optString("type"))
+                            if(values.isEmpty()) warning=when(account.optString("type")) {
+                                "cookies"->"没有在剪贴板里识别到 Cookie";"session"->"授权会话格式无效";else->"没有在剪贴板里识别到账号和密码"
+                            } else {
+                                input.putAll(values);warning=null
+                                if(fields.all{it.optBoolean("optional") || !input[it.getString("key")].isNullOrBlank()}) submit()
+                            }
+                        } catch(_:SecurityException){warning="无法读取剪贴板，请重试"}
+                    }){Text(prefs.tr("从剪贴板识别"))}
+                }
                 warning?.let{Text(prefs.tr(it))}
                 for(field in fields){
                     val key=field.getString("key")
@@ -301,7 +335,7 @@ internal fun SourceReadFailure(source:String,reason:String,prefs:ReaderPreferenc
     TextButton(onClick={login=true}){Text(prefs.tr("去登录"))}
     if(login)androidx.compose.ui.window.Dialog(onDismissRequest={login=false}){
         Surface(shape=MaterialTheme.shapes.large){
-            SourceOptions(source,prefs,onSignedIn={login=false;retry()}){login=false}
+            SourceOptions(source,prefs,onSignedIn={login=false;retry()},openLogin=true){login=false}
         }
     }
 }

@@ -9,6 +9,7 @@ plugins {
 }
 
 val repo = rootDir.resolve("../..").canonicalFile
+val customBuild = 3
 val packageVersion = Regex("""(?m)^version: ([^+\s]+)\+(\d+)""")
     .find(repo.resolve("pubspec.yaml").readText())!!.groupValues
 val generated = layout.buildDirectory.dir("generated/park")
@@ -18,6 +19,7 @@ val targets = providers.gradleProperty("parkAbis").orElse("armeabi-v7a,arm64-v8a
 val abis = targets.get().split(',')
 val releaseCodes = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2, "x86_64" to 4)
 require(abis.isNotEmpty() && abis.distinct() == abis && abis.all(releaseCodes::containsKey))
+val customKeystoreFile = repo.resolve("keystore.properties")
 val signingFile = repo.resolve("android/key.properties")
 
 android {
@@ -30,11 +32,11 @@ android {
     compileSdk = 36
     ndkVersion = "28.2.13676358"
     defaultConfig {
-        applicationId = "com.hentaipark.hentai_park"
+        applicationId = "com.hentaipark.hentai_park.custom"
         minSdk = 24
         targetSdk = 36
-        versionCode = packageVersion[2].toInt()
-        versionName = packageVersion[1]
+        versionCode = packageVersion[2].toInt() + customBuild
+        versionName = "${packageVersion[1]}-custom.$customBuild"
         if (abis.size == 1) ndk { abiFilters += abis }
     }
     splits.abi {
@@ -43,7 +45,35 @@ android {
         include(*abis.toTypedArray())
         isUniversalApk = false
     }
-    if (signingFile.isFile) {
+    val customProps = Properties().apply {
+        if (customKeystoreFile.isFile) customKeystoreFile.inputStream().use(::load)
+    }
+    val customStorePath = System.getenv("PARK_RELEASE_STORE_FILE")
+        ?: customProps.getProperty("PARK_RELEASE_STORE_FILE")
+        ?: customProps.getProperty("storeFile")
+    val customStorePass = System.getenv("PARK_RELEASE_STORE_PASSWORD")
+        ?: customProps.getProperty("PARK_RELEASE_STORE_PASSWORD")
+        ?: customProps.getProperty("storePassword")
+    val customKeyAlias = System.getenv("PARK_RELEASE_KEY_ALIAS")
+        ?: customProps.getProperty("PARK_RELEASE_KEY_ALIAS")
+        ?: customProps.getProperty("keyAlias")
+    val customKeyPass = System.getenv("PARK_RELEASE_KEY_PASSWORD")
+        ?: customProps.getProperty("PARK_RELEASE_KEY_PASSWORD")
+        ?: customProps.getProperty("keyPassword")
+    val customStoreFileOnDisk = customStorePath?.let { p ->
+        val f = java.io.File(p)
+        if (f.isAbsolute) f else repo.resolve(p)
+    }
+    if (customStoreFileOnDisk != null && customStoreFileOnDisk.isFile &&
+        !customStorePass.isNullOrBlank() && !customKeyAlias.isNullOrBlank() && !customKeyPass.isNullOrBlank()) {
+        val customRelease = signingConfigs.create("customRelease") {
+            storeFile = customStoreFileOnDisk
+            storePassword = customStorePass
+            keyAlias = customKeyAlias
+            keyPassword = customKeyPass
+        }
+        buildTypes.getByName("release").signingConfig = customRelease
+    } else if (signingFile.isFile) {
         val keys = Properties().apply { signingFile.inputStream().use(::load) }
         val official = signingConfigs.create("official") {
             storeFile = signingFile.parentFile.resolve("app").resolve(keys.getProperty("storeFile"))
@@ -74,7 +104,7 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("release
     variant.outputs.forEach { output ->
         val abi = output.filters.singleOrNull { it.filterType == FilterConfiguration.FilterType.ABI }
             ?.identifier ?: abis.single()
-        output.versionCode.set(releaseCodes.getValue(abi) * 1000 + packageVersion[2].toInt())
+        output.versionCode.set(releaseCodes.getValue(abi) * 1000 + packageVersion[2].toInt() + customBuild)
     }
 }
 val ndkDir = androidComponents.sdkComponents.ndkDirectory

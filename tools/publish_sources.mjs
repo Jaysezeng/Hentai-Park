@@ -172,7 +172,7 @@ export async function generateIndex({ root = defaultRoot, commit, previousIndex,
     keys.add(key);
     requiredText(entry.name, `${key} name`);
     if (typeof entry.description !== 'string') throw new Error(`${key} description 必须是字符串`);
-    if (!['feed', 'doujin', 'anime', 'aiDrama', 'jav', 'adult', 'shortvideo', 'recording', 'gallery', 'illustration', 'novel', 'tavern', 'game', 'onlineGame', 'other', 'live', 'asmr'].includes(entry.category)) {
+    if (!['forum', 'feed', 'doujin', 'anime', 'aiDrama', 'jav', 'adult', 'shortvideo', 'recording', 'gallery', 'illustration', 'novel', 'tavern', 'game', 'onlineGame', 'other', 'live', 'asmr'].includes(entry.category)) {
       throw new Error(`${key} category 必须是有效的内容分类`);
     }
     versionParts(entry.version);

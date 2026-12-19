@@ -2229,5 +2229,17 @@
   "确认应用锁 PIN": "Confirmar PIN de bloqueo",
   "应用锁需要设置 PIN": "Configura primero un PIN de bloqueo",
   "后台自动锁定（秒）": "Bloqueo automático en segundo plano (segundos)",
-  "PIN 不正确": "PIN incorrecto"
+  "PIN 不正确": "PIN incorrecto",
+  "社区论坛": "Foros",
+  "编辑展示域": "Editar categorías",
+  "勾选要在发现页展示的分类，并调整先后顺序。无可用启用站点的分类在主页自动隐藏。": "Selecciona y ordena las categorías mostradas en Descubrir. Las vacías se ocultan automáticamente.",
+  "恢复默认精选": "Restaurar selección",
+  "顶部标签栏仅显示已选分类": "Mostrar solo categorías seleccionadas en pestañas",
+  "搜索站点名称、标识或分类": "Buscar por nombre, clave o categoría",
+  "恢复默认启停": "Aplicar estado predeterminado",
+  "将按预设启用精选站点并停用其余内置站点（保留收藏、历史和登录状态），是否继续？": "Se activarán los sitios seleccionados y se desactivarán los demás integrados (conservando favoritos, historial y sesiones). ¿Continuar?",
+  "在下方网页完成登录后会自动获取 Cookie 并返回；若未自动跳转，请点右上角「完成」": "Inicia sesión abajo para sincronizar las cookies automáticamente. Si no se cierra solo, pulsa Listo.",
+  "同步中…": "Sincronizando…",
+  "手动导入 Cookie": "Importar Cookie",
+  "改用网页登录": "Usar inicio web"
 }

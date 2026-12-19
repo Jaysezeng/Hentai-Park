@@ -55,9 +55,18 @@ internal object PlayerProfiles {
         active.add(name)
         return name
     }
+    fun openIfSupported(view: WebView, siteConfirmation: Boolean = false): String? {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return null
+        return runCatching { open(view, siteConfirmation) }.getOrNull()
+    }
     fun release(name: String, context: Context) {
         active.remove(name)
         Handler(Looper.getMainLooper()).post { cleanup(context) }
+    }
+    fun releaseIfSupported(name: String?, context: Context) {
+        if (name != null && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            release(name, context)
+        }
     }
 }
 

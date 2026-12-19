@@ -191,10 +191,7 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val host = remember(address) { URI(address).host }
-    val supported = remember {
-        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) &&
-            ((confirmation == null && playback == null) || WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))
-    }
+    val useMultiProfile = remember { supportsMultiProfileWebView() }
     var failure by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
     var profile by remember { mutableStateOf<String?>(null) }
@@ -213,6 +210,7 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
             failure = true
             return@LaunchedEffect
         }
+        if (!useMultiProfile) clearDefaultWebViewSession()
         if (confirmation == null && playback == null) {
             view.loadUrl(address)
             return@LaunchedEffect
@@ -224,14 +222,16 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
             }
             val grant = checkNotNull(playback?.session ?: window)
             grant.userAgent()?.let { view.settings.userAgentString = it }
-            val cookies = WebViewCompat.getProfile(view).cookieManager
+            val cookies = view.compatCookieManager()
+            cookies.setAcceptCookie(true)
             val rows = withContext(Dispatchers.IO) { grant.forWebview() }
             for ((url, header) in rows) {
                 if (!allowed(url)) continue
-                check(suspendCancellableCoroutine { done ->
+                suspendCancellableCoroutine<Boolean> { done ->
                     cookies.setCookie(url, header) { if (done.isActive) done.resume(it) }
-                })
+                }
             }
+            runCatching { cookies.flush() }
             if (!grant.active()) { failure = true; return@LaunchedEffect }
             session = grant
             view.loadUrl(address, grant.requestHeaders())
@@ -266,20 +266,26 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Text(host, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
-                if (!supported || failure) {
-                    Text(prefs.tr(if (supported) "站点加载失败，请重试" else "当前设备无法隔离此站点的浏览器会话"),
+                if (failure) {
+                    Text(prefs.tr("站点加载失败，请重试"),
                         Modifier.weight(1f).padding(16.dp))
                 } else AndroidView(factory = {
                     WebView(it).apply {
                         try {
-                            profile = PlayerProfiles.open(this, siteConfirmation = true)
+                            profile = PlayerProfiles.openIfSupported(this, siteConfirmation = true)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.allowFileAccess = false
                             settings.allowContentAccess = false
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
+                            settings.builtInZoomControls = true
+                            settings.displayZoomControls = false
                             settings.setSupportMultipleWindows(true)
-                            WebViewCompat.getProfile(this).cookieManager.setAcceptThirdPartyCookies(this, false)
+                            val cm = compatCookieManager()
+                            cm.setAcceptCookie(true)
+                            cm.setAcceptThirdPartyCookies(this, false)
                             setDownloadListener { _, _, _, _, _ -> }
                             webChromeClient = object : WebChromeClient() {
                                 override fun onPermissionRequest(request: PermissionRequest) = request.deny()
@@ -327,7 +333,11 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
                     view.webChromeClient = null
                     view.stopLoading()
                     view.destroy()
-                    profile?.let { PlayerProfiles.release(it, context.applicationContext) }
+                    if (useMultiProfile) {
+                        PlayerProfiles.releaseIfSupported(profile, context.applicationContext)
+                    } else {
+                        clearDefaultWebViewSessionAsync()
+                    }
                 }, modifier = Modifier.fillMaxWidth().weight(1f))
                 Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(enabled = !committing, onClick = cancel) { Text(prefs.tr("取消")) }

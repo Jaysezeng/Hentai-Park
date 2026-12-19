@@ -70,6 +70,9 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
     var busy by remember {mutableStateOf(false)}
     var message by remember {mutableStateOf<String?>(null)}
     var rows by remember {mutableStateOf(emptyList<JSONObject>())}
+    var bundled by remember {mutableStateOf(emptyMap<String, JSONObject>())}
+    var searchQuery by rememberSaveable {mutableStateOf("")}
+    var statusFilter by rememberSaveable {mutableStateOf("all")}
     var changes by remember(initial) {mutableStateOf(initial)}
     val listState=rememberLazyListState()
     LaunchedEffect(changes){if(changes.isNotEmpty())listState.scrollToItem(0)}
@@ -102,6 +105,10 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
         try {
             rows=JSONObject(sourceCall(context,prefs.proxy){s,r->s.pluginRegistry(r)})
                 .getJSONArray("sources").rows().sortedBy { it.optInt("order") }
+            if (bundled.isEmpty()) bundled = withContext(Dispatchers.IO) {
+                context.assets.open("sources/index.json").bufferedReader().use { JSONObject(it.readText()) }
+                    .getJSONArray("sources").objects().associateBy { it.getString("key") }
+            }
         } catch(e:CancellationException){throw e}
         catch(_:Exception){message="站点加载失败，请重试"}
     }
@@ -196,6 +203,36 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
                     }
                 }){Text(prefs.tr("更新全部"))}})
         }
+        val trimmedQuery = searchQuery.trim()
+        val filteredRows = remember(rows, bundled, trimmedQuery, statusFilter) {
+            rows.filter { row ->
+                val id = row.getString("key")
+                val meta = bundled[id]
+                val name = meta?.optString("name")?.takeIf(String::isNotBlank) ?: id
+                val catLabel = meta?.optString("category")?.let { domainNames[it] }?.let(prefs::tr).orEmpty()
+                val desc = meta?.optString("description").orEmpty()
+                val enabled = row.optBoolean("enabled", true)
+                val statusOk = when (statusFilter) {
+                    "enabled" -> enabled
+                    "disabled" -> !enabled
+                    else -> true
+                }
+                val queryOk = trimmedQuery.isEmpty() || name.contains(trimmedQuery, true) ||
+                    id.contains(trimmedQuery, true) || catLabel.contains(trimmedQuery, true) || desc.contains(trimmedQuery, true)
+                statusOk && queryOk
+            }
+        }
+        ParkSearchInput(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            hint = prefs.tr("搜索站点名称、标识或分类"),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("all" to "全部", "enabled" to "启用", "disabled" to "已停用").forEach { (key, label) ->
+                ParkFilterChip(statusFilter == key, { statusFilter = key }, { Text(prefs.tr(label)) })
+            }
+        }
         LazyColumn(state=listState) {
             items(changes){change->
                 val info=remember(change){JSONObject(change.description())}
@@ -210,20 +247,35 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
                         offer=sourceCall(context,prefs.proxy){s,r->s.previewPluginChange(change,version,r)}
                     }}){Text(prefs.tr(if(next==null)"移除" else "预览"))}})
             }
-            items(rows,key={it.getString("key")}) {row->
-                ListItem(modifier=Modifier.clickable(enabled=!busy){selected=row.getString("key")},headlineContent={Text(row.getString("key"))},supportingContent={
-                    Text(listOfNotNull(row.optString("version"),prefs.tr(when(row.optString("origin","builtin")){
-                        "builtin"->"内置站点";"official"->"官方站点仓库";else->"第三方站点"
-                    }),prefs.tr("已停用").takeIf{!row.optBoolean("enabled",true)}).joinToString(" · "))
-                },trailingContent={Switch(checked=row.optBoolean("enabled",true),enabled=!busy,onCheckedChange={enabled->work {
-                    sourceCall(context, prefs.proxy) { s, r ->
-                        val source = row.getString("key")
-                        s.setPluginEnabled(source, enabled, r)
-                        HomeSnapshots.invalidate(context, source)
-                    }
-                    prefs.displayOrder.clear()
-                    revision++
-                }})})
+            items(filteredRows,key={it.getString("key")}) {row->
+                val id = row.getString("key")
+                val meta = bundled[id]
+                val name = meta?.optString("name")?.takeIf(String::isNotBlank) ?: id
+                val catLabel = meta?.optString("category")?.let { domainNames[it] }?.let(prefs::tr)
+                ListItem(
+                    modifier=Modifier.clickable(enabled=!busy){selected=id},
+                    leadingContent={SiteMark(id, meta, prefs, 36.dp)},
+                    headlineContent={Text(name)},
+                    supportingContent={
+                        Text(listOfNotNull(
+                            id.takeIf { it != name },
+                            row.optString("version").takeIf(String::isNotBlank)?.let { "v$it" },
+                            catLabel,
+                            prefs.tr(when(row.optString("origin","builtin")){
+                                "builtin"->"内置站点";"official"->"官方站点仓库";else->"第三方站点"
+                            }),
+                            prefs.tr("已停用").takeIf{!row.optBoolean("enabled",true)},
+                        ).joinToString(" · "))
+                    },
+                    trailingContent={Switch(checked=row.optBoolean("enabled",true),enabled=!busy,onCheckedChange={enabled->work {
+                        sourceCall(context, prefs.proxy) { s, r ->
+                            s.setPluginEnabled(id, enabled, r)
+                            HomeSnapshots.invalidate(context, id)
+                        }
+                        prefs.displayOrder.clear()
+                        revision++
+                    }})}
+                )
             }
         }
     }

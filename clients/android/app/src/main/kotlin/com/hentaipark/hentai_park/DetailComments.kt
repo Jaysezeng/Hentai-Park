@@ -142,7 +142,7 @@ internal fun DetailComments(source: String, id: String, detail: JSONObject, site
 }
 
 @Composable
-private fun CommentRow(row: JSONObject, children: Map<String,List<JSONObject>>, ancestors: Set<String>, images: SourceImages?,
+internal fun CommentRow(row: JSONObject, children: Map<String,List<JSONObject>>, ancestors: Set<String>, images: SourceImages?,
                        prefs: ReaderPreferences, translating: Boolean, onLink: (String)->Unit,
                        openReplies: (JSONObject,List<JSONObject>)->Unit) {
     val id=row.getString("id")

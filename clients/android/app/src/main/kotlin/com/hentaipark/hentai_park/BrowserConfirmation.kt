@@ -11,9 +11,7 @@ import org.json.JSONObject
 internal fun hasRequiredConfirmationCookies(view: WebView, url: String, conf: JSONObject): Boolean {
     val required = conf.optJSONArray("requiredCookies") ?: return false
     if (required.length() == 0) return false
-    if (!WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)) return false
-    val cookieManager = WebViewCompat.getProfile(view).cookieManager
-    val present = CookieManagerCompat.getCookieInfo(cookieManager, url)
+    val present = runCatching { view.siteSessionCookies(url) }.getOrDefault(emptyList())
         .mapNotNull { line ->
             val pair = line.substringBefore(';')
             val name = pair.substringBefore('=').trim()

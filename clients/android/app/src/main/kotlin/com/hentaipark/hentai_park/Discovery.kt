@@ -41,7 +41,7 @@ import uniffi.park_ffi.*
 internal fun JSONArray?.objects(): List<JSONObject> =
     if (this == null) emptyList() else List(length()) { optJSONObject(it) }.filterNotNull()
 
-internal val domainNames = mapOf("feed" to "吃瓜", "gallery" to "三次元美图", "illustration" to "二次元美图",
+internal val domainNames = mapOf("forum" to "社区论坛", "feed" to "吃瓜", "gallery" to "三次元美图", "illustration" to "二次元美图",
     "doujin" to "本子", "anime" to "里番", "jav" to "JAV", "adult" to "成人视频", "shortvideo" to "短视频",
     "aiDrama" to "AI短剧", "recording" to "录播", "live" to "直播", "asmr" to "音声", "novel" to "小说",
     "tavern" to "酒馆", "onlineGame" to "在线游戏", "game" to "游戏资源", "other" to "创作社区")
@@ -265,8 +265,25 @@ internal fun Discovery(store: ProgressStore, prefs: ReaderPreferences, initialSo
                 ParkTool(prefs.tr("图片反搜"), R.drawable.image_search_action) { reverse = true }
             }
         }
+        var directoryQuery by rememberSaveable { mutableStateOf("") }
+        ParkSearchInput(
+            value = directoryQuery,
+            onValueChange = { directoryQuery = it },
+            hint = prefs.tr("搜索站点名称、标识或分类"),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = ParkGap.page, vertical = 4.dp),
+        )
+        val trimmedDirectoryQuery = directoryQuery.trim()
         val ordinary = catalog.filterNot {
             it.optBoolean("metadata") || it.optBoolean("rankingOnly") || it.optBoolean("reverseOnly")
+        }.filter { site ->
+            if (trimmedDirectoryQuery.isEmpty()) true else {
+                val id = site.getString("key")
+                val name = site.optString("name", id)
+                val cat = domainNames[site.optString("category")]?.let(prefs::tr).orEmpty()
+                val desc = site.optString("description")
+                name.contains(trimmedDirectoryQuery, true) || id.contains(trimmedDirectoryQuery, true) ||
+                    cat.contains(trimmedDirectoryQuery, true) || desc.contains(trimmedDirectoryQuery, true)
+            }
         }.groupBy { it.optString("category") }
         var saveFailure by remember { mutableStateOf(false) }
         var opening by remember { mutableStateOf(false) }

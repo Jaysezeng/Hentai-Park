@@ -3,11 +3,11 @@
     "apiVersion": 2,
     "types": ["comic", "video", "voice", "novel", "tavern", "game", "article"],
     "mediaKinds": ["comic", "video", "voice", "novel", "tavern", "game", "article", "mixed", "unknown"],
-    "categories": ["feed", "gallery", "illustration", "doujin", "anime", "jav", "adult", "shortvideo", "aiDrama", "recording", "live", "asmr", "novel", "tavern", "onlineGame", "game", "other"],
+    "categories": ["forum", "feed", "gallery", "illustration", "doujin", "anime", "jav", "adult", "shortvideo", "aiDrama", "recording", "live", "asmr", "novel", "tavern", "onlineGame", "game", "other"],
     "reverseSearchCategories": ["general", "gallery", "anime", "jav"]
   },
   "domains": {
-    "order": ["feed", "gallery", "illustration", "doujin", "anime", "jav", "adult", "shortvideo", "aiDrama", "recording", "live", "asmr", "novel", "tavern", "onlineGame", "game", "other"],
+    "order": ["forum", "doujin", "anime", "other", "feed", "gallery", "illustration", "jav", "adult", "shortvideo", "aiDrama", "recording", "live", "asmr", "novel", "tavern", "onlineGame", "game"],
     "dimension": {
       "twoD": ["doujin", "anime", "illustration", "game"],
       "threeD": ["gallery", "aiDrama", "jav", "adult", "shortvideo", "recording", "live", "novel"]

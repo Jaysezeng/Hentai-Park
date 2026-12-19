@@ -105,7 +105,7 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
             throw error
         }
     }
-    var autoAppUpdates by mutableStateOf(data.optBoolean("autoAppUpdates",true))
+    var autoAppUpdates by mutableStateOf(data.optBoolean("autoAppUpdates",false))
         private set
     var autoSourceUpdates by mutableStateOf(data.optBoolean("autoSourceUpdates",true))
         private set
@@ -263,8 +263,17 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
             }
         } finally { rankingEdits.unlock() }
     }
-    var homeCategories by mutableStateOf(data.optJSONArray("homeCategories").strings().toSet())
+    var homeCategories by mutableStateOf(
+        if (data.has("homeCategories")) data.optJSONArray("homeCategories").strings().toSet()
+        else defaultHomeCategories
+    )
         private set
+    var hideUnselectedDomainTabs by mutableStateOf(data.optBoolean("hideUnselectedDomainTabs", true))
+        private set
+    suspend fun setHideUnselectedDomainTabs(value: Boolean) {
+        save("hideUnselectedDomainTabs", value)
+        hideUnselectedDomainTabs = value
+    }
     var imageConcurrency by mutableIntStateOf(data.optInt("imageConcurrency", 6).coerceIn(2, 12))
         private set
     var dataSavingMode by mutableStateOf(data.optString("dataSavingMode", "off"))

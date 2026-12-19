@@ -7,14 +7,19 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -25,7 +30,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
 import org.json.JSONObject
+import uniffi.park_ffi.BrowseMethod
+import uniffi.park_ffi.CopyCatalog
 import uniffi.park_ffi.DownloadBook
 import uniffi.park_ffi.ProgressStore
 import uniffi.park_ffi.SourceImages
@@ -58,7 +67,106 @@ internal fun FeedArticle(
     var translation by rememberSaveable(source, id) { mutableStateOf(PageTranslation.Default) }
     var selected by rememberSaveable(source, id) { mutableStateOf<Int?>(null) }
     var destination by rememberSaveable(source, id) { mutableStateOf<String?>(null) }
+    val canReadComments = site.optJSONObject("capabilities")?.optBoolean("comments") == true &&
+        (if (detail?.has("commentsAvailable") == true) detail.opt("commentsAvailable") else preview?.opt("commentsAvailable")) != false
+    val siteReader = rememberSiteReader(prefs)
     val navigate: (JSONObject) -> Unit = { destination = it.toString() }
+
+    val commentPage = remember(source, id) { CommentPage(null, emptyList()) }
+    val replyStack = remember(source, id) { mutableStateListOf<CommentPage>() }
+    val replyState = rememberSaveableStateHolder()
+    val commentCopy = remember(site, prefs.copy.locale()) {
+        CopyCatalog(prefs.copy.locale(), site.optJSONObject("i18n")?.toString())
+    }
+    DisposableEffect(commentCopy) { onDispose { commentCopy.close() } }
+
+    LaunchedEffect(detail, canReadComments, commentPage, commentPage.revision) {
+        if (!canReadComments || detail == null || !commentPage.loading) return@LaunchedEffect
+        try {
+            val options = JSONObject()
+                .put("page", commentPage.page + 1)
+                .put("cursor", commentPage.cursor ?: JSONObject.NULL)
+                .put("sort", commentPage.order)
+                .put("parentId", JSONObject.NULL)
+                .put("context", JSONObject().put("url", detail.optString("url")))
+            val result = JSONObject(siteReader.read(context, prefs.proxy) { service, request ->
+                service.browse(source, BrowseMethod.COMMENTS, JSONArray().put(id).put(options).toString(), request)
+            })
+            val reset = result.optBoolean("reset")
+            if (reset) commentPage.seen.clear()
+            val original = if (reset) emptyList() else commentPage.rows
+            commentPage.rows = (original + result.getJSONArray("items").objects()).distinctBy { it.getString("id") }
+            commentPage.sorts = result.optJSONArray("sorts").objects().ifEmpty { commentPage.sorts }
+            commentPage.page = result.optInt("page", if (reset) 1 else commentPage.page + 1)
+            commentPage.total = (result.opt("total") as? Number)?.toInt() ?: commentPage.total
+            commentPage.cursor = result.opt("cursor") as? String
+            val repeated = commentPage.cursor?.let { !commentPage.seen.add(it) } ?: false
+            commentPage.more = result.optBoolean("hasNext") && !repeated
+            if (repeated && result.optBoolean("hasNext")) commentPage.failure = "分页链接无效"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            commentPage.failure = sourceMessage(e)
+        }
+        commentPage.loading = false
+        commentPage.pulling = false
+    }
+
+    val shouldLoadMoreComments by remember(canReadComments, commentPage) {
+        derivedStateOf {
+            if (!canReadComments || !commentPage.more || commentPage.loading || commentPage.failure != null || commentPage.page <= 0) {
+                false
+            } else {
+                val info = list.layoutInfo
+                val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 4
+            }
+        }
+    }
+    LaunchedEffect(shouldLoadMoreComments) {
+        if (shouldLoadMoreComments) commentPage.request()
+    }
+
+    val commentById = remember(commentPage.rows) { commentPage.rows.associateBy { it.getString("id") } }
+    val commentChildren = remember(commentPage.rows) { commentPage.rows.groupBy { it.optString("parentId") } }
+    val commentRoots = remember(commentPage.rows) {
+        commentPage.rows.filter { row ->
+            val seen = mutableSetOf(row.getString("id"))
+            var ancestor = commentById[row.optString("parentId")]
+            if (ancestor == null) true else {
+                while (ancestor != null && seen.add(ancestor.getString("id")) && seen.size <= 6) {
+                    ancestor = commentById[ancestor.optString("parentId")]
+                }
+                ancestor != null
+            }
+        }
+    }
+
+    if (replyStack.isNotEmpty() && detail != null) {
+        BackHandler {
+            val popped = replyStack.removeAt(replyStack.lastIndex)
+            replyState.removeState("reply:" + popped.parent)
+        }
+        destination?.let { target ->
+            BackHandler { destination = null }
+            key(target) { DetailDestination(store, prefs, source, site, catalog, JSONObject(target)) { destination = null } }
+            return
+        }
+        UseReaderToolbar()
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                ParkBackButton(prefs) {
+                    val popped = replyStack.removeAt(replyStack.lastIndex)
+                    replyState.removeState("reply:" + popped.parent)
+                }
+                ParkBarTitle(prefs.tr("回复"))
+            }
+            DetailComments(source, id, detail, site, siteReader, replyStack, replyState, prefs, images) { url ->
+                navigate(JSONObject().put("type", "link").put("url", url))
+            }
+        }
+        return
+    }
     destination?.let { target ->
         BackHandler { destination = null }
         key(target) { DetailDestination(store, prefs, source, site, catalog, JSONObject(target)) { destination = null } }
@@ -151,6 +259,75 @@ internal fun FeedArticle(
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                    }
+                }
+            }
+        }
+        if (canReadComments) {
+            item(key = "comments-header") {
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val count = commentPage.total ?: commentPage.rows.size.takeIf { it > 0 && !commentPage.more }
+                    val heading = count?.let {
+                        prefs.tr("评论 · {count}", mapOf("count" to it.toString()))
+                    } ?: prefs.tr("评论")
+                    Text(heading, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    IconButton(enabled = !commentPage.loading, onClick = { commentPage.refresh(commentPage.order) }) {
+                        Icon(painterResource(R.drawable.refresh_action), prefs.tr("刷新"))
+                    }
+                }
+                if (commentPage.sorts.isNotEmpty()) {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()).selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(ParkGap.m),
+                    ) {
+                        for ((index, sort) in commentPage.sorts.withIndex()) {
+                            val value = sort.getString("value")
+                            ParkTab(
+                                commentCopy.text(sort.optString("label", value), emptyMap()),
+                                selected = commentPage.order == value || (commentPage.order == "default" && index == 0),
+                            ) { commentPage.refresh(value) }
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                Spacer(Modifier.height(4.dp))
+            }
+            items(commentRoots, key = { "comment:" + it.getString("id") }) { comment ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    CommentRow(
+                        comment, commentChildren, emptySet(), images, prefs, translating,
+                        { url -> navigate(JSONObject().put("type", "link").put("url", url)) },
+                    ) { row, replies ->
+                        replyStack.add(CommentPage(row.getString("id"), replies))
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
+                }
+            }
+            item(key = "comments-footer") {
+                Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                    when {
+                        commentPage.loading -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                        commentPage.failure != null -> SourceReadFailure(source, commentPage.failure!!, prefs) {
+                            if (commentPage.more) commentPage.request() else commentPage.refresh(commentPage.order)
+                        }
+                        commentPage.more -> TextButton(onClick = { commentPage.request() }) {
+                            Text(prefs.tr("加载更多"))
+                        }
+                        commentPage.rows.isEmpty() -> Text(
+                            prefs.tr("暂无评论"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }

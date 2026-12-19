@@ -2229,5 +2229,17 @@
   "确认应用锁 PIN": "Confirm app lock PIN",
   "应用锁需要设置 PIN": "Set an app lock PIN first",
   "后台自动锁定（秒）": "Background auto-lock (seconds)",
-  "PIN 不正确": "Incorrect PIN"
+  "PIN 不正确": "Incorrect PIN",
+  "社区论坛": "Forums",
+  "编辑展示域": "Edit Domains",
+  "勾选要在发现页展示的分类，并调整先后顺序。无可用启用站点的分类在主页自动隐藏。": "Select and reorder categories shown on Discover. Empty categories hide automatically.",
+  "恢复默认精选": "Restore Preset",
+  "顶部标签栏仅显示已选分类": "Only show selected categories in top tab bar",
+  "搜索站点名称、标识或分类": "Search site name, key, or category",
+  "恢复默认启停": "Apply Default Preset",
+  "将按预设启用精选站点并停用其余内置站点（保留收藏、历史和登录状态），是否继续？": "Enable preset sites and disable other built-in sites (favorites, history, and sign-in sessions are preserved). Continue?",
+  "在下方网页完成登录后会自动获取 Cookie 并返回；若未自动跳转，请点右上角「完成」": "Sign in below to sync cookies automatically. If it does not close automatically, tap Done.",
+  "同步中…": "Syncing…",
+  "手动导入 Cookie": "Import Cookie",
+  "改用网页登录": "Use web sign-in"
 }

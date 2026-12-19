@@ -1,8 +1,34 @@
 {
   "name": "HentaiPark 官方源",
   "apiVersion": 2,
-  "retiredStoreFields": {"pica": [["credentials", "password"], ["credentials", "email"], ["name"]]},
+  "retiredStoreFields": {
+    "pica": [
+      [
+        "credentials",
+        "password"
+      ],
+      [
+        "credentials",
+        "email"
+      ],
+      [
+        "name"
+      ]
+    ]
+  },
   "sources": [
+    {
+      "key": "south_plus",
+      "name": "南+ South Plus",
+      "version": "0.0.2",
+      "minAppVersion": "0.13.6",
+      "type": "article",
+      "category": "forum",
+      "file": "south_plus.js",
+      "description": "ACG与同人社区论坛，支持实用动画图墙、茶馆讨论与资源帖阅读",
+      "defaultEnabled": true,
+      "custom": true
+    },
     {
       "key": "chub",
       "name": "Chub AI",
@@ -11,7 +37,8 @@
       "type": "tavern",
       "category": "tavern",
       "file": "chub.js",
-      "description": "角色卡与世界书"
+      "description": "角色卡与世界书",
+      "defaultEnabled": false
     },
     {
       "key": "character_tavern",
@@ -21,7 +48,8 @@
       "type": "tavern",
       "category": "tavern",
       "file": "character_tavern.js",
-      "description": "角色卡"
+      "description": "角色卡",
+      "defaultEnabled": false
     },
     {
       "key": "risu_realm",
@@ -31,7 +59,8 @@
       "type": "tavern",
       "category": "tavern",
       "file": "risu_realm.js",
-      "description": "匿名角色卡与世界书"
+      "description": "匿名角色卡与世界书",
+      "defaultEnabled": false
     },
     {
       "key": "hentaiasmr",
@@ -41,7 +70,8 @@
       "type": "voice",
       "category": "asmr",
       "file": "hentaiasmr.js",
-      "description": "中文配音与汉化同人音声，支持多轨字幕"
+      "description": "中文配音与汉化同人音声，支持多轨字幕",
+      "defaultEnabled": false
     },
     {
       "key": "asmrhoney",
@@ -51,7 +81,8 @@
       "type": "voice",
       "category": "asmr",
       "file": "asmrhoney.js",
-      "description": "中文与多语 ASMR 音视频，支持创作者和标签筛选"
+      "description": "中文与多语 ASMR 音视频，支持创作者和标签筛选",
+      "defaultEnabled": false
     },
     {
       "key": "literotica_audio",
@@ -61,7 +92,8 @@
       "type": "voice",
       "category": "asmr",
       "file": "literotica_audio.js",
-      "description": "英语原创音声与有声故事，支持排行和搜索"
+      "description": "英语原创音声与有声故事，支持排行和搜索",
+      "defaultEnabled": false
     },
     {
       "key": "jasmr",
@@ -71,7 +103,8 @@
       "type": "voice",
       "category": "asmr",
       "file": "jasmr.js",
-      "description": "日语同人音声与视频，外挂字幕暂不可用"
+      "description": "日语同人音声与视频，外挂字幕暂不可用",
+      "defaultEnabled": false
     },
     {
       "key": "asmrgay",
@@ -81,7 +114,8 @@
       "type": "voice",
       "category": "asmr",
       "file": "asmrgay.js",
-      "description": "中文及汉化音声归档，支持多层目录与搜索"
+      "description": "中文及汉化音声归档，支持多层目录与搜索",
+      "defaultEnabled": false
     },
     {
       "key": "asmrmoon",
@@ -91,7 +125,8 @@
       "type": "voice",
       "category": "asmr",
       "file": "asmrmoon.js",
-      "description": "中文、日韩与英语音声归档，支持多层目录与搜索"
+      "description": "中文、日韩与英语音声归档，支持多层目录与搜索",
+      "defaultEnabled": false
     },
     {
       "key": "eroasmr",
@@ -101,7 +136,8 @@
       "type": "video",
       "category": "asmr",
       "file": "eroasmr.js",
-      "description": "真人 ASMR 视频，支持浏览和搜索"
+      "description": "真人 ASMR 视频，支持浏览和搜索",
+      "defaultEnabled": false
     },
     {
       "key": "feedheiliao",
@@ -111,7 +147,8 @@
       "category": "feed",
       "file": "feedheiliao.js",
       "description": "吃瓜图文，支持分类、标签、搜索与视频",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "feedmrds",
@@ -121,7 +158,8 @@
       "category": "feed",
       "file": "feedmrds.js",
       "description": "吃瓜图文，支持分类、标签、搜索与视频",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "feed51cg",
@@ -131,7 +169,8 @@
       "category": "feed",
       "file": "feed51cg.js",
       "description": "吃瓜图文，支持分类、标签、搜索与视频",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": true
     },
     {
       "key": "pixibb",
@@ -141,7 +180,8 @@
       "category": "gallery",
       "file": "pixibb.js",
       "description": "Cosplay 与写真图集，支持推荐、分类与搜索",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "xiuren",
@@ -151,7 +191,8 @@
       "category": "gallery",
       "file": "xiuren.js",
       "description": "工作室写真图集，支持热门、模特搜索与整套阅读",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "pornpics",
@@ -161,7 +202,8 @@
       "category": "gallery",
       "file": "pornpics.js",
       "description": "国际写真图集，支持评分榜、热门、搜索与整套原图阅读",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "cosplaytele",
@@ -171,7 +213,8 @@
       "category": "gallery",
       "file": "cosplaytele.js",
       "description": "Cosplay 写真图集，支持热门、角色搜索与整套阅读",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "nudecosplay",
@@ -181,7 +224,8 @@
       "category": "gallery",
       "file": "nudecosplay.js",
       "description": "Cosplay 写真图集，支持总热门、月热门与周热门",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "danbooru",
@@ -191,7 +235,8 @@
       "category": "illustration",
       "file": "danbooru.js",
       "description": "二次元图片图集，保留站内安全、擦边与 R18 分级",
-      "minAppVersion": "0.10.5"
+      "minAppVersion": "0.10.5",
+      "defaultEnabled": false
     },
     {
       "key": "yandere",
@@ -201,7 +246,8 @@
       "category": "illustration",
       "file": "yandere.js",
       "description": "成人插画图库，支持评分排序、搜索与原图",
-      "minAppVersion": "0.10.5"
+      "minAppVersion": "0.10.5",
+      "defaultEnabled": false
     },
     {
       "key": "gelbooru",
@@ -211,7 +257,8 @@
       "category": "illustration",
       "file": "gelbooru.js",
       "description": "成人美图画廊，支持评分排序、搜索与原图",
-      "minAppVersion": "0.10.5"
+      "minAppVersion": "0.10.5",
+      "defaultEnabled": false
     },
     {
       "key": "ehentai",
@@ -221,7 +268,8 @@
       "category": "doujin",
       "file": "ehentai.js",
       "description": "历史最悠久的画廊站，标签体系完善；登录后可切换里站 ExHentai",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": true
     },
     {
       "key": "jm",
@@ -231,7 +279,8 @@
       "category": "doujin",
       "file": "jm.js",
       "description": "中文本子与韩漫资源丰富，支持连载分话、自动切换线路与图片还原",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": true
     },
     {
       "key": "nhentai",
@@ -241,7 +290,8 @@
       "category": "doujin",
       "file": "nhentai.js",
       "description": "海量同人志，官方 API，支持标签语法与语言过滤",
-      "minAppVersion": "0.10.5"
+      "minAppVersion": "0.10.5",
+      "defaultEnabled": false
     },
     {
       "key": "wnacg",
@@ -251,7 +301,8 @@
       "category": "doujin",
       "file": "wnacg.js",
       "description": "汉化漫画与图集，支持多话合集和自动切换线路",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": true
     },
     {
       "key": "pica",
@@ -261,7 +312,8 @@
       "category": "doujin",
       "file": "pica.js",
       "description": "分区丰富的老牌漫画社区，支持多话连载（需要账号）",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "hanime1",
@@ -271,7 +323,8 @@
       "category": "anime",
       "file": "hanime1.js",
       "description": "里番、泡面番与 3D 动画，支持多清晰度在线播放与下载",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": true
     },
     {
       "key": "hanime",
@@ -281,7 +334,8 @@
       "category": "anime",
       "file": "hanime.js",
       "description": "里番目录、排行与搜索；支持应用内多清晰度播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "rule34video",
@@ -291,7 +345,8 @@
       "category": "anime",
       "file": "rule34video.js",
       "description": "同人动画与游戏角色短片，支持评分榜、搜索和多清晰度 MP4",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": true
     },
     {
       "key": "iwara",
@@ -301,7 +356,8 @@
       "category": "anime",
       "file": "iwara.js",
       "description": "动画与创作视频，支持搜索、分级与多清晰度播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": true
     },
     {
       "key": "hentaihaven",
@@ -311,7 +367,8 @@
       "category": "anime",
       "file": "hentaihaven.js",
       "description": "里番目录、搜索与 HLS 播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "missav",
@@ -321,7 +378,8 @@
       "category": "jav",
       "file": "missav.js",
       "description": "真人成人视频，支持多清晰度播放与安卓离线下载",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "jable",
@@ -331,7 +389,8 @@
       "category": "jav",
       "file": "jable.js",
       "description": "JAV 视频，支持热门、搜索与 HLS 播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "av123",
@@ -341,7 +400,8 @@
       "category": "jav",
       "file": "av123.js",
       "description": "JAV 视频，支持推荐、热门、搜索与 HLS 播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "supjav",
@@ -351,7 +411,8 @@
       "category": "jav",
       "file": "supjav.js",
       "description": "JAV 视频，支持热门、搜索与多线路播放",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "pornhub",
@@ -361,7 +422,8 @@
       "category": "adult",
       "file": "pornhub.js",
       "description": "综合成人视频，支持推荐、搜索和多清晰度播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "xvideos",
@@ -371,7 +433,8 @@
       "category": "adult",
       "file": "xvideos.js",
       "description": "综合成人视频，支持排行、搜索和高清播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "xhamster",
@@ -381,7 +444,8 @@
       "category": "adult",
       "file": "xhamster.js",
       "description": "综合成人视频，支持推荐、搜索和多清晰度播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "porn91",
@@ -391,7 +455,8 @@
       "category": "adult",
       "file": "porn91.js",
       "description": "成人视频社区，支持推荐、搜索和原画播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "spankbang",
@@ -401,7 +466,8 @@
       "category": "adult",
       "file": "spankbang.js",
       "description": "综合成人视频，支持推荐、搜索与多清晰度MP4；可能需浏览器确认",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "eporner",
@@ -411,7 +477,8 @@
       "category": "adult",
       "file": "eporner.js",
       "description": "成人视频目录、搜索与多清晰度 MP4",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "thumbzilla",
@@ -421,7 +488,8 @@
       "category": "adult",
       "file": "thumbzilla.js",
       "description": "成人视频，支持热门、搜索和多清晰度 MP4 播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "ixxx",
@@ -431,7 +499,8 @@
       "category": "adult",
       "file": "ixxx.js",
       "description": "综合成人视频搜索，常见来源优先原生播放，其他来源使用网页播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "tubesafari",
@@ -441,7 +510,8 @@
       "category": "adult",
       "file": "tubesafari.js",
       "description": "综合成人视频搜索，常见来源优先原生播放，其他来源使用网页播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "rouvideo",
@@ -451,7 +521,8 @@
       "category": "adult",
       "file": "rouvideo.js",
       "description": "成人视频库，支持分类、搜索与原生 HLS 播放",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "tikporn",
@@ -461,7 +532,8 @@
       "category": "shortvideo",
       "file": "tikporn.js",
       "description": "竖屏短视频推荐，支持连续播放和搜索",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "fyptt",
@@ -471,7 +543,8 @@
       "category": "shortvideo",
       "file": "fyptt.js",
       "description": "竖屏短视频，支持连续播放和搜索",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "soop_shortvideo",
@@ -481,7 +554,8 @@
       "category": "shortvideo",
       "file": "soop_shortvideo.js",
       "description": "韩国性感舞蹈与比基尼短视频，按原站标签筛选",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "shorties",
@@ -491,7 +565,8 @@
       "category": "shortvideo",
       "file": "shorties.js",
       "description": "竖屏短视频推荐，上下滑动连续播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "swag_shortvideo",
@@ -501,7 +576,8 @@
       "category": "shortvideo",
       "file": "swag_shortvideo.js",
       "description": "台湾与日本成人短视频，支持原生播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "popkontv_shortvideo",
@@ -511,7 +587,8 @@
       "category": "shortvideo",
       "file": "popkontv_shortvideo.js",
       "description": "韩国主播短视频，支持推荐、分页与 MP4 播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "redgifs",
@@ -521,7 +598,8 @@
       "category": "shortvideo",
       "file": "redgifs.js",
       "description": "短视频热门、搜索与 MP4 播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "fansly",
@@ -531,7 +609,8 @@
       "category": "shortvideo",
       "file": "fansly.js",
       "description": "匿名可看公开短视频；敏感内容需登录",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "huangdou",
@@ -541,7 +620,8 @@
       "category": "aiDrama",
       "file": "huangdou.js",
       "description": "AI短剧与漫剧，支持分类、排行、搜索和分集播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "drama91",
@@ -551,7 +631,8 @@
       "category": "aiDrama",
       "file": "drama91.js",
       "description": "AI短剧、漫剧与视频，支持推荐、分类、搜索和分集播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "huangguo",
@@ -561,7 +642,8 @@
       "category": "aiDrama",
       "file": "huangguo.js",
       "description": "AI短剧与漫剧，支持分类、排行、搜索和分集播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "rouvideo-drama",
@@ -571,7 +653,8 @@
       "category": "aiDrama",
       "file": "rouvideo-drama.js",
       "description": "AI短剧，支持推荐、搜索和分集播放",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "koreanbj_recording",
@@ -581,7 +664,8 @@
       "category": "recording",
       "file": "koreanbj_recording.js",
       "description": "韩国主播录播，支持热门、分页、搜索与原生播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "soop_recording",
@@ -591,7 +675,8 @@
       "category": "recording",
       "file": "soop_recording.js",
       "description": "韩国性感舞蹈与比基尼录播，按原站标签筛选",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "popkontv_recording",
@@ -601,7 +686,8 @@
       "category": "recording",
       "file": "popkontv_recording.js",
       "description": "韩国主播录播，支持推荐、分页与 MP4 播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "camwhoresbay_recording",
@@ -611,7 +697,8 @@
       "category": "recording",
       "file": "camwhoresbay_recording.js",
       "description": "韩国、日本与中国主播录播，支持搜索和 MP4 播放",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "stripchat_asia",
@@ -621,7 +708,8 @@
       "category": "live",
       "file": "stripchat_asia.js",
       "description": "中国与亚洲公开直播间",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "cam4",
@@ -631,7 +719,8 @@
       "category": "live",
       "file": "cam4.js",
       "description": "公开直播间",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "soop",
@@ -641,7 +730,8 @@
       "category": "live",
       "file": "soop.js",
       "description": "韩国性感舞蹈与比基尼直播，按原站标签筛选",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "xlovecam",
@@ -651,7 +741,8 @@
       "category": "live",
       "file": "xlovecam.js",
       "description": "公开直播间",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "sinparty",
@@ -661,7 +752,8 @@
       "category": "live",
       "file": "sinparty.js",
       "description": "自营公开直播间",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "pixiv",
@@ -671,7 +763,8 @@
       "category": "other",
       "file": "pixiv.js",
       "description": "插画与漫画社区，支持个性化推荐、排行、搜索和多页原图阅读",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": true
     },
     {
       "key": "reddit",
@@ -681,7 +774,8 @@
       "category": "other",
       "file": "reddit.js",
       "description": "创作社区推荐、r/社区浏览与已加入社区",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "x",
@@ -691,7 +785,8 @@
       "category": "other",
       "file": "x.js",
       "description": "登录后浏览推荐、关注博主与查看已关注列表",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": true
     },
     {
       "key": "myfans",
@@ -701,7 +796,8 @@
       "category": "other",
       "file": "myfans.js",
       "description": "创作者订阅，公开图片、视频及视频预览",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "fanbox",
@@ -711,7 +807,8 @@
       "category": "other",
       "file": "fanbox.js",
       "description": "创作者订阅，公开目录与封面预览",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "telegram",
@@ -721,7 +818,8 @@
       "category": "other",
       "file": "telegram.js",
       "description": "频道订阅，公开预览与已有授权会话访问",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "google_lens",
@@ -732,7 +830,8 @@
       "reverseSearchCategory": "general",
       "file": "google_lens.js",
       "description": "综合图片反搜；在应用内浏览器上传并查找完全匹配出处",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "yandex",
@@ -743,7 +842,8 @@
       "reverseSearchCategory": "general",
       "file": "yandex.js",
       "description": "通用图片反搜；可查找网页出处与相似图片",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "baidu",
@@ -754,7 +854,8 @@
       "reverseSearchCategory": "general",
       "file": "baidu.js",
       "description": "通用图片反搜；结果覆盖取决于百度识图索引",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "trace_moe",
@@ -765,7 +866,8 @@
       "reverseSearchCategory": "anime",
       "file": "trace_moe.js",
       "description": "动画截图定位作品、集数与时间点；免费额度有限",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "anime_trace",
@@ -776,7 +878,8 @@
       "reverseSearchCategory": "anime",
       "file": "anime_trace.js",
       "description": "识别动画与 Galgame 角色及作品；候选结果需核对",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "iqdb",
@@ -787,7 +890,8 @@
       "reverseSearchCategory": "gallery",
       "file": "iqdb.js",
       "description": "插画出处反搜；高峰期可能需要排队",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "ehentai_reverse",
@@ -798,7 +902,8 @@
       "reverseSearchCategory": "gallery",
       "file": "ehentai_reverse.js",
       "description": "成人画廊图片反搜；返回匹配画廊与原站标签",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "avscan",
@@ -809,7 +914,8 @@
       "reverseSearchCategory": "jav",
       "file": "avscan.js",
       "description": "JAV 截图查番号；显示候选和相关图片，限个人非商业使用",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "cool18",
@@ -819,7 +925,8 @@
       "type": "novel",
       "category": "novel",
       "file": "cool18.js",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "book18",
@@ -829,7 +936,8 @@
       "type": "novel",
       "category": "novel",
       "file": "book18.js",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "canovel",
@@ -839,7 +947,8 @@
       "type": "novel",
       "category": "novel",
       "file": "canovel.js",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "story69",
@@ -849,7 +958,8 @@
       "category": "novel",
       "file": "story69.js",
       "description": "中文短篇小说，支持最新与分类阅读；站点无有效搜索",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "literotica",
@@ -859,7 +969,8 @@
       "type": "novel",
       "category": "novel",
       "file": "literotica.js",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "lushstories",
@@ -869,7 +980,8 @@
       "type": "novel",
       "category": "novel",
       "file": "lushstories.js",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "storiesonline",
@@ -879,7 +991,8 @@
       "type": "novel",
       "category": "novel",
       "file": "storiesonline.js",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "itchio",
@@ -889,7 +1002,8 @@
       "category": "onlineGame",
       "file": "itchio.js",
       "description": "独立网页游戏，支持语言和标签浏览",
-      "minAppVersion": "0.13.2"
+      "minAppVersion": "0.13.2",
+      "defaultEnabled": false
     },
     {
       "key": "gamcore",
@@ -899,7 +1013,8 @@
       "category": "onlineGame",
       "file": "gamcore.js",
       "description": "在线 HTML 与 Flash 游戏，支持分类和搜索",
-      "minAppVersion": "0.13.0"
+      "minAppVersion": "0.13.0",
+      "defaultEnabled": false
     },
     {
       "key": "kungal",
@@ -909,7 +1024,8 @@
       "category": "game",
       "file": "kungal.js",
       "description": "游戏排行、搜索及社区分享资源",
-      "minAppVersion": "0.9.2"
+      "minAppVersion": "0.9.2",
+      "defaultEnabled": false
     },
     {
       "key": "galgamex",
@@ -919,7 +1035,8 @@
       "category": "game",
       "file": "galgamex.js",
       "description": "游戏目录、版本资源与直链和网盘渠道",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "shuishi",
@@ -929,7 +1046,8 @@
       "type": "game",
       "category": "game",
       "file": "shuishi.js",
-      "description": "游戏资源推荐、更新与搜索；下载需在原站完成验证"
+      "description": "游戏资源推荐、更新与搜索；下载需在原站完成验证",
+      "defaultEnabled": false
     },
     {
       "key": "cycg",
@@ -939,7 +1057,8 @@
       "category": "game",
       "file": "cycg.js",
       "description": "社区游戏分享，登录后按需回复解锁网盘资源",
-      "minAppVersion": "0.13.6"
+      "minAppVersion": "0.13.6",
+      "defaultEnabled": false
     },
     {
       "key": "catalog-dlsite",
@@ -950,7 +1069,8 @@
       "file": "catalog-dlsite.js",
       "description": "排行榜与作品资料",
       "minAppVersion": "0.11.0",
-      "metadataOnly": true
+      "metadataOnly": true,
+      "defaultEnabled": true
     },
     {
       "key": "catalog-toranoana",
@@ -961,7 +1081,8 @@
       "file": "catalog-toranoana.js",
       "description": "排行榜与作品资料",
       "minAppVersion": "0.10.8",
-      "metadataOnly": true
+      "metadataOnly": true,
+      "defaultEnabled": false
     },
     {
       "key": "catalog-fanza",
@@ -972,7 +1093,8 @@
       "file": "catalog-fanza.js",
       "description": "排行榜与作品资料",
       "minAppVersion": "0.11.0",
-      "metadataOnly": true
+      "metadataOnly": true,
+      "defaultEnabled": false
     },
     {
       "key": "catalog-mgs",
@@ -983,7 +1105,8 @@
       "file": "catalog-mgs.js",
       "description": "排行榜与作品资料",
       "minAppVersion": "0.11.0",
-      "metadataOnly": true
+      "metadataOnly": true,
+      "defaultEnabled": false
     },
     {
       "key": "catalog-fc2",
@@ -994,7 +1117,8 @@
       "file": "catalog-fc2.js",
       "description": "排行榜与作品资料",
       "minAppVersion": "0.11.0",
-      "metadataOnly": true
+      "metadataOnly": true,
+      "defaultEnabled": false
     },
     {
       "key": "catalog-studios",
@@ -1005,7 +1129,8 @@
       "file": "catalog-studios.js",
       "description": "排行榜与作品资料",
       "minAppVersion": "0.13.6",
-      "metadataOnly": true
+      "metadataOnly": true,
+      "defaultEnabled": false
     },
     {
       "key": "catalog-javmenu",
@@ -1016,7 +1141,8 @@
       "file": "catalog-javmenu.js",
       "description": "排行榜与作品资料",
       "minAppVersion": "0.10.8",
-      "metadataOnly": true
+      "metadataOnly": true,
+      "defaultEnabled": false
     },
     {
       "key": "metadata-javbus",
@@ -1027,7 +1153,8 @@
       "category": "jav",
       "file": "metadata-javbus.js",
       "description": "作品资料与磁链",
-      "metadataOnly": true
+      "metadataOnly": true,
+      "defaultEnabled": false
     },
     {
       "key": "metadata-javdb",
@@ -1038,7 +1165,8 @@
       "category": "jav",
       "file": "metadata-javdb.js",
       "description": "作品资料与磁链",
-      "metadataOnly": true
+      "metadataOnly": true,
+      "defaultEnabled": false
     }
   ]
 }

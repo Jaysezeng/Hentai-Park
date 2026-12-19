@@ -56,6 +56,7 @@ internal fun HomeBar(
     onReverseSearch: () -> Unit,
     onSearch: () -> Unit,
     onOpenScope: () -> Unit,
+    onEditDomains: () -> Unit = {},
     onSubscriptions: () -> Unit,
     onAllSites: (() -> Unit)?,
     onHistory: () -> Unit,
@@ -187,6 +188,11 @@ internal fun HomeBar(
                         leadingIcon = { Icon(painterResource(R.drawable.tune), null, Modifier.size(20.dp)) },
                         onClick = { menuExpanded = false; onOpenScope() },
                     )
+                    DropdownMenuItem(
+                        text = { Text(prefs.tr("编辑展示域")) },
+                        leadingIcon = { Icon(painterResource(R.drawable.edit_action), null, Modifier.size(20.dp)) },
+                        onClick = { menuExpanded = false; onEditDomains() },
+                    )
                     if (onAllSites != null) DropdownMenuItem(
                         text = { Text(prefs.tr("全部站点")) },
                         leadingIcon = { Icon(painterResource(R.drawable.nav_discovery), null, Modifier.size(20.dp)) },
@@ -230,6 +236,7 @@ internal fun DomainLinks(
     prefs: ReaderPreferences,
     current: String,
     openScope: () -> Unit,
+    openEditDomains: () -> Unit = {},
     openAllSites: () -> Unit,
     select: (String) -> Unit,
 ) {
@@ -237,12 +244,23 @@ internal fun DomainLinks(
         val maxLinkWidth = maxWidth * 0.4f
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             DomainTabs(prefs, current, openScope, select, Modifier.weight(1f))
+            IconButton(
+                onClick = openEditDomains,
+                modifier = Modifier.size(38.dp),
+            ) {
+                Icon(
+                    painterResource(R.drawable.edit_action),
+                    contentDescription = prefs.tr("编辑展示域"),
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (current.isEmpty()) {
                 VerticalDivider(Modifier.height(20.dp))
                 TextButton(
                     onClick = openAllSites,
                     modifier = Modifier.heightIn(min = 48.dp).widthIn(max = maxLinkWidth),
-                    contentPadding = PaddingValues(start = 10.dp),
+                    contentPadding = PaddingValues(start = 8.dp),
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
                 ) {
                     Text(prefs.tr("全部站点"), Modifier.weight(1f, fill = false),
@@ -263,10 +281,14 @@ private fun DomainTabs(
     select: (String) -> Unit,
     modifier: Modifier,
 ) {
-    val domains = prefs.homeDomains
+    val domains = remember(prefs.homeDomains, prefs.homeCategories, prefs.hideUnselectedDomainTabs, current) {
+        if (prefs.hideUnselectedDomainTabs && prefs.homeCategories.isNotEmpty())
+            prefs.homeDomains.filter { it in prefs.homeCategories || it == current }
+        else prefs.homeDomains
+    }
     val row = rememberLazyListState()
     LaunchedEffect(current, domains) {
-        val index = if (current.isEmpty()) 0 else domains.indexOf(current) + 1
+        val index = if (current.isEmpty()) 0 else domains.indexOf(current).let { if (it < 0) 0 else it + 1 }
         val layout = row.layoutInfo
         val selected = layout.visibleItemsInfo.firstOrNull { it.index == index }
         if (selected == null || selected.offset < layout.viewportStartOffset ||
@@ -377,6 +399,7 @@ internal fun HomeScopeSheet(
     prefs: ReaderPreferences,
     current: String,
     select: (String) -> Unit,
+    onEditDomains: () -> Unit = {},
     dismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -469,6 +492,15 @@ internal fun HomeScopeSheet(
                     )
                 }
             }
+            OutlinedButton(
+                onClick = { dismiss(); onEditDomains() },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !saving,
+            ) {
+                Icon(painterResource(R.drawable.edit_action), null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(prefs.tr("编辑展示域"))
+            }
             if (failed) {
                 Text(
                     prefs.tr("保存失败，请重试"),
@@ -477,6 +509,232 @@ internal fun HomeScopeSheet(
                 )
             }
             Spacer(Modifier.height(ParkGap.s))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun HomeDomainEditorSheet(
+    prefs: ReaderPreferences,
+    catalog: List<org.json.JSONObject>,
+    current: String,
+    select: (String) -> Unit,
+    dismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val colors = MaterialTheme.colorScheme
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val allDomains = remember(prefs.domainOrder) {
+        uniffi.park_ffi.discoveryDomains(prefs.domainOrder, "all", "all")
+    }
+    val activeCounts = remember(catalog) {
+        catalog.filter { site ->
+            !site.optBoolean("rankingOnly") && !site.optBoolean("metadata") &&
+                !site.optBoolean("reverseOnly") && !site.optBoolean("unavailable")
+        }.groupingBy { it.optString("category") }.eachCount()
+    }
+    val currentSelected = prefs.homeCategories.ifEmpty { allDomains.toSet() }
+
+    fun runSave(block: suspend () -> Unit) {
+        if (saving) return
+        saving = true
+        failed = false
+        scope.launch {
+            try {
+                block()
+            } catch (_: StorageException) {
+                failed = true
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = { if (!saving) dismiss() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surfaceContainerHigh,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.85f)
+                .padding(horizontal = ParkGap.page, vertical = ParkGap.s)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(ParkGap.s),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    prefs.tr("编辑展示域"),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(enabled = !saving, onClick = dismiss) {
+                    Text(prefs.tr("关闭"))
+                }
+            }
+            Text(
+                prefs.tr("勾选要在发现页展示的分类，并调整先后顺序。无可用启用站点的分类在主页自动隐藏。"),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+            if (prefs.homeDimension != "all" || prefs.homeMedia != "all") {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = colors.secondaryContainer,
+                    contentColor = colors.onSecondaryContainer,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "${prefs.tr("筛选")} · ${activeScopeFilterText(prefs)}",
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            enabled = !saving,
+                            onClick = { runSave { prefs.setHomeScope("all", "all") } },
+                        ) {
+                            Text(prefs.tr("重置"))
+                        }
+                    }
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    enabled = !saving,
+                    onClick = {
+                        runSave {
+                            val presetOrder = listOf("forum", "doujin", "anime", "other", "feed") +
+                                allDomains.filterNot { it in defaultHomeCategories }
+                            prefs.saveDomainOrder(presetOrder)
+                            prefs.setOnboardingCategories(defaultHomeCategories)
+                            prefs.setHomeScope("all", "all")
+                            if (current.isNotEmpty() && current !in defaultHomeCategories) select("")
+                        }
+                    },
+                ) {
+                    Text(prefs.tr("恢复默认精选"))
+                }
+                val isAll = currentSelected.size == allDomains.size
+                OutlinedButton(
+                    enabled = !saving,
+                    onClick = {
+                        runSave {
+                            if (isAll) {
+                                val first = allDomains.firstOrNull()?.let(::setOf) ?: defaultHomeCategories
+                                prefs.setOnboardingCategories(first)
+                                if (current.isNotEmpty() && current !in first) select("")
+                            } else {
+                                prefs.setOnboardingCategories(emptySet())
+                            }
+                        }
+                    },
+                ) {
+                    Text(prefs.tr(if (isAll) "取消全选" else "全选"))
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().clickable(enabled = !saving) {
+                    runSave { prefs.setHideUnselectedDomainTabs(!prefs.hideUnselectedDomainTabs) }
+                }.padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    prefs.tr("顶部标签栏仅显示已选分类"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = prefs.hideUnselectedDomainTabs,
+                    enabled = !saving,
+                    onCheckedChange = { value -> runSave { prefs.setHideUnselectedDomainTabs(value) } },
+                )
+            }
+            HorizontalDivider(color = colors.outlineVariant)
+            if (failed) {
+                Text(prefs.tr("保存失败，请重试"), style = MaterialTheme.typography.bodySmall, color = colors.error)
+            }
+            Column(
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            ) {
+                allDomains.forEachIndexed { index, id ->
+                    val checked = id in currentSelected
+                    val siteCount = activeCounts[id] ?: 0
+                    val domainLabel = prefs.tr(domainNames[id] ?: id)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !saving) {
+                                val next = if (checked) currentSelected - id else currentSelected + id
+                                if (next.isNotEmpty()) {
+                                    runSave {
+                                        prefs.setOnboardingCategories(
+                                            if (next.size == allDomains.size) emptySet()
+                                            else allDomains.filter { it in next }.toSet()
+                                        )
+                                        if (current == id && checked && prefs.hideUnselectedDomainTabs) select("")
+                                    }
+                                }
+                            }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = checked, onCheckedChange = null, enabled = !saving)
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                domainLabel,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                            Text(
+                                prefs.tr("{count} 个站点已启用", mapOf("count" to siteCount.toString())),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(
+                            enabled = !saving && index > 0,
+                            onClick = {
+                                runSave {
+                                    val reordered = allDomains.toMutableList().apply {
+                                        add(index - 1, removeAt(index))
+                                    }
+                                    prefs.saveDomainOrder(reordered)
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                        ) {
+                            Text(prefs.tr("上移"))
+                        }
+                        TextButton(
+                            enabled = !saving && index < allDomains.lastIndex,
+                            onClick = {
+                                runSave {
+                                    val reordered = allDomains.toMutableList().apply {
+                                        add(index + 1, removeAt(index))
+                                    }
+                                    prefs.saveDomainOrder(reordered)
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                        ) {
+                            Text(prefs.tr("下移"))
+                        }
+                    }
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.4f))
+                }
+            }
         }
     }
 }
