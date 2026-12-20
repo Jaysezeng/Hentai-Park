@@ -173,6 +173,7 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
                             Text(state?.name?.takeIf{it.isNotBlank()} ?: prefs.tr("已登录"))
                             OutlinedButton(enabled=!busy,onClick={perform{
                                 sourceCall(context,prefs.proxy){s,r->s.signOut(source,r); HomeSnapshots.invalidate(context, source)}
+                                PlayerProfiles.clearPersistent(source)
                                 onSourceChanged()
                                 state=null
                                 refreshAccount()

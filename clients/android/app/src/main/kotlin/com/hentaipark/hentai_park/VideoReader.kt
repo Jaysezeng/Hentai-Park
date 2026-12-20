@@ -485,6 +485,11 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
             }
         }
         if (cookies == null || cookies.length() == 0) {
+            if (!multiProfile) {
+                // 共享默认 CookieManager 时不要清库，避免误删其他站点已登录态和 Cloudflare 通行证。
+                seeded(true)
+                return
+            }
             entry.seeding = true
             try {
                 manager.removeAllCookies {
@@ -531,15 +536,7 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
             }
         }
         entry.seeding = true
-        if (!multiProfile && entry.lastSeedSignature == null) {
-            try {
-                manager.removeAllCookies { writeAllItems() }
-            } catch (_: RuntimeException) {
-                writeAllItems()
-            }
-        } else {
-            writeAllItems()
-        }
+        writeAllItems()
     }
 
     private fun documentKey(url: String): String = url.substringBefore('#')
@@ -636,8 +633,6 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
         entry.view.destroy()
         if (multiProfile) {
             PlayerProfiles.releaseIfSupported(entry.profile, context)
-        } else {
-            clearDefaultWebViewSessionAsync()
         }
     }
 
@@ -655,10 +650,11 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
             allowContentAccess = false
             allowFileAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            userAgentString = browserLikeUserAgent(userAgentString)
         }
         val cm = view.compatCookieManager()
         cm.setAcceptCookie(true)
-        cm.setAcceptThirdPartyCookies(view, false)
+        cm.setAcceptThirdPartyCookies(view, true)
         view.addJavascriptInterface(object {
             @JavascriptInterface
             fun finish(token: String, payload: String) {
@@ -850,7 +846,11 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
     }
 
     private fun requireConfirmation(input: JSONObject, result: CompletableFuture<String>, status: Int) {
-        result.complete(JSONObject().put("status", status).put("url", input.getString("url"))
+        val rawUrl = input.getString("url")
+        val confirmUrl = if (Uri.parse(rawUrl).path.orEmpty().endsWith(".json", ignoreCase = true)) {
+            input.optString("origin").ifBlank { rawUrl }
+        } else rawUrl
+        result.complete(JSONObject().put("status", status).put("url", confirmUrl)
             .put("headers", JSONObject()).put("bodyBase64", "").put("confirmationRequired", true).toString())
     }
 
@@ -1106,7 +1106,10 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
                 val obj = runCatching { JSONObject(payload) }.getOrNull()
                 if (obj != null && obj.optBoolean("_needsChallenge") && allowChallenge) {
                     AndroidSources.observer?.invoke(entry.source, AndroidSources.Event.CHALLENGE)
-                    val target = input.optString("url")
+                    val rawTarget = input.optString("url")
+                    val target = if (Uri.parse(rawTarget).path.orEmpty().endsWith(".json", ignoreCase = true)) {
+                        input.optString("origin").ifBlank { rawTarget }
+                    } else rawTarget
                     val targetUri = runCatching { Uri.parse(target) }.getOrNull()
                     val readySel = input.optJSONObject("confirmation")?.optString("readySelector").orEmpty()
                     val isEmbedded = obj.optBoolean("_embeddedTurnstile")
@@ -1119,7 +1122,7 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
                             return@handleResponse
                         }
                         val task = PageTask(domains, result, {
-                            val cap = if (isEmbedded) 10_000L else 22_000L
+                            val cap = if (isEmbedded) 8_000L else 10_000L
                             val challengeDeadline = minOf(visibleTime() + cap, requestDeadline - 2_500L)
                             var awaitingChallenge = true
                             var stableSince = 0L

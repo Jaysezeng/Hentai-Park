@@ -55,7 +55,7 @@ internal fun clearDefaultWebViewSessionAsync() {
     }
 }
 
-private fun isPublicHttpsSubresource(raw: String): Boolean = runCatching {
+internal fun isPublicHttpsSubresource(raw: String): Boolean = runCatching {
     val uri = URI(raw)
     val host = uri.host?.lowercase(Locale.ROOT) ?: return@runCatching false
     if (host == "localhost" || host.endsWith(".local") || host.endsWith(".localhost") ||
@@ -184,6 +184,7 @@ internal fun SiteDocumentPage(
     var checking by remember { mutableStateOf(false) }
     var hasRequestHeaders by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var noticeDetail by remember { mutableStateOf<String?>(null) }
     var main by remember { mutableStateOf<WebView?>(null) }
     var popup by remember { mutableStateOf<WebView?>(null) }
     var profile by remember { mutableStateOf<String?>(null) }
@@ -199,7 +200,7 @@ internal fun SiteDocumentPage(
 
     LaunchedEffect(source, address, attempt, prefs.proxy) {
         var acquired: SiteDocumentSession? = null
-        failure = false; notice = null; loaded = false
+        failure = false; notice = null; noticeDetail = null; loaded = false
         parentReady = false; parentFailed = false
         initialCookieSig = null; lastAutoSig = null
         try {
@@ -293,7 +294,7 @@ internal fun SiteDocumentPage(
                 if (child && url == "about:blank") return
                 if (!permitted(url)) { v.stopLoading(); return }
                 if (!child) { parentReady = false; parentFailed = false }
-                if (child || popup == null) { loaded = false; failure = false; page = url; notice = null }
+                if (child || popup == null) { loaded = false; failure = false; page = url; notice = null; noticeDetail = null }
             }
 
             override fun onPageFinished(v: WebView, url: String) {
@@ -347,7 +348,7 @@ internal fun SiteDocumentPage(
         val current = grant ?: return@LaunchedEffect
         try {
             check(withContext(Dispatchers.IO) { WebViewProxy.apply(prefs.proxy) })
-            if (!useMultiProfile) clearDefaultWebViewSession()
+            // 保留内置网页的持久化登录状态与 Cookie，不再每次打开都清空浏览器会话。
             val explicitUa = current.userAgent()
             if (explicitUa != null) {
                 view.settings.userAgentString = explicitUa
@@ -382,15 +383,18 @@ internal fun SiteDocumentPage(
         val actual = view.url ?: return
         if (checking || (requireLoaded && !loaded) || failure || !siteUrl(actual)) return
         fun stillActive() = (popup ?: main) === view && !failure && current.active()
-        checking = true; if (reportFailure) notice = null
+        checking = true; if (reportFailure) { notice = null; noticeDetail = null }
         scope.launch {
+            var stage = "cookies"
             try {
                 val cookieInfo = view.siteSessionCookies(actual, siteDomains, listOfNotNull(cookieUrl))
                 val userAgent = browserLikeUserAgent(view.settings.userAgentString)
                 if (!stillActive()) return@launch
                 val status = sourceCall(context, prefs.proxy) { s, r ->
+                    stage = "sync"
                     current.finishVerification(actual, cookieInfo, userAgent)
                     HomeSnapshots.invalidate(context, source)
+                    stage = "account"
                     s.siteAccount(source, r)
                 }
                 if (stillActive() && status.loggedIn) completed()
@@ -400,7 +404,10 @@ internal fun SiteDocumentPage(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (reportFailure && stillActive()) notice = sourceMessage(e)
+                if (reportFailure && stillActive()) {
+                    notice = sourceMessage(e)
+                    noticeDetail = "[$stage] ${e.javaClass.simpleName}${e.message?.take(100)?.let { ": $it" }.orEmpty()}"
+                }
             } finally {
                 checking = false
             }
@@ -499,6 +506,14 @@ internal fun SiteDocumentPage(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
+                noticeDetail?.let { detail ->
+                    Text(
+                        detail,
+                        Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (failure) {
                     Failure("站点加载失败，请重试", prefs::tr) { attempt++ }
                 } else if (grant == null) {
@@ -510,20 +525,15 @@ internal fun SiteDocumentPage(
                         AndroidView(
                             factory = { ctx ->
                                 WebView(ctx).also { view ->
-                                    profile = PlayerProfiles.openIfSupported(view, true)
+                                    profile = PlayerProfiles.openPersistent(view, source)
                                     setup(view, false)
                                     main = view
                                 }
                             },
                             onRelease = { view ->
                                 if (main === view) main = null
-                                val name = profile
+                                runCatching { view.compatCookieManager().flush() }
                                 shutdown(view)
-                                if (useMultiProfile) {
-                                    PlayerProfiles.releaseIfSupported(name, context.applicationContext)
-                                } else {
-                                    clearDefaultWebViewSessionAsync()
-                                }
                             },
                             modifier = Modifier.fillMaxSize(),
                         )

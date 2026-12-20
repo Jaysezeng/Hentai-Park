@@ -142,11 +142,14 @@ fn parse_paths(
                 return Err(InvalidJar);
             }
             let mut cookie = Cookie::parse(header.to_owned()).map_err(|_| InvalidJar)?;
+            let cookie_domain = cookie
+                .domain()
+                .map(|d| d.trim_start_matches('.').to_ascii_lowercase());
             if cookie.name() != name
                 || (legacy_root && cookie.path().is_some())
                 || cookie.path().is_some_and(|p| p != path)
                 || (snapshot && cookie.path().is_none() && path != "/")
-                || cookie.domain() != shared.then_some(host)
+                || cookie_domain != shared.then(|| host.to_ascii_lowercase())
             {
                 return Err(InvalidJar);
             }

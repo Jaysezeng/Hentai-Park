@@ -121,11 +121,16 @@ pub(crate) fn save(root: &Path, jar: &CookieStore) -> Result<(), Error> {
         let (domain, collection) = match &cookie.domain {
             CookieDomain::HostOnly(host) => (host, &mut hosts),
             CookieDomain::Suffix(domain) => (domain, &mut shared),
-            _ => return Err(Error::Storage),
+            _ => continue,
         };
         let mut raw: cookie::Cookie<'static> = (**cookie).clone();
         let path: &str = cookie.path.as_ref();
         raw.set_path(path.to_owned());
+        match &cookie.domain {
+            CookieDomain::HostOnly(_) => raw.unset_domain(),
+            CookieDomain::Suffix(d) => raw.set_domain(d.clone()),
+            _ => continue,
+        }
         // 旧客户端用创建秒数解释 Max-Age。根据绝对到期时间还原创建时刻，写盘不会续期。
         let created = match (raw.max_age(), &cookie.expires) {
             (Some(age), CookieExpiration::AtUtc(end)) => {
@@ -133,12 +138,16 @@ pub(crate) fn save(root: &Path, jar: &CookieStore) -> Result<(), Error> {
             }
             _ => cookie::time::OffsetDateTime::now_utc().unix_timestamp(),
         };
+        let serialized = format!("{raw};_crt={created}");
+        if serialized.chars().any(char::is_control) {
+            continue;
+        }
         collection
             .entry(domain.clone())
             .or_default()
             .entry(path.to_owned())
             .or_default()
-            .insert(raw.name().to_owned(), format!("{raw};_crt={created}"));
+            .insert(raw.name().to_owned(), serialized);
     }
     let mut files = Files::new();
     files.insert(

@@ -33,7 +33,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object PlayerProfiles {
     private const val prefix = "park_web_video_"
     private const val confirmationPrefix = "park_source_confirmation_"
+    private const val persistentPrefix = "park_site_login_"
     private fun temporary(name: String) = name.startsWith(prefix) || name.startsWith(confirmationPrefix)
+    private fun persistentName(source: String): String {
+        val safe = source.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.ifEmpty { "default" }
+        return persistentPrefix + safe
+    }
     private val active = mutableSetOf<String>()
     fun cleanup(context: Context, scan: Boolean = false) {
         val prefs = context.getSharedPreferences("web_playback",Context.MODE_PRIVATE)
@@ -58,6 +63,25 @@ internal object PlayerProfiles {
     fun openIfSupported(view: WebView, siteConfirmation: Boolean = false): String? {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return null
         return runCatching { open(view, siteConfirmation) }.getOrNull()
+    }
+    fun openPersistent(view: WebView, source: String): String? {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return null
+        return runCatching {
+            val name = persistentName(source)
+            WebViewCompat.setProfile(view, name)
+            name
+        }.getOrNull()
+    }
+    fun clearPersistent(source: String) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+        runCatching {
+            val profiles = ProfileStore.getInstance()
+            val name = persistentName(source)
+            if (name in profiles.allProfileNames) {
+                profiles.getProfile(name)?.cookieManager?.removeAllCookies(null)
+                try { profiles.deleteProfile(name) } catch (_: IllegalStateException) {}
+            }
+        }
     }
     fun release(name: String, context: Context) {
         active.remove(name)

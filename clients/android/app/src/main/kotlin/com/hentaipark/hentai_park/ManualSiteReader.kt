@@ -210,7 +210,6 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
             failure = true
             return@LaunchedEffect
         }
-        if (!useMultiProfile) clearDefaultWebViewSession()
         if (confirmation == null && playback == null) {
             view.loadUrl(address)
             return@LaunchedEffect
@@ -250,8 +249,8 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
         committing = true
         scope.launch {
             try {
-                val cookieInfo = view.siteSessionCookies(sameSite)
-                val userAgent = view.settings.userAgentString
+                val cookieInfo = view.siteSessionCookies(sameSite, listOf(host))
+                val userAgent = browserLikeUserAgent(view.settings.userAgentString)
                 if (loaded && view.url == sameSite) {
                     withContext(Dispatchers.IO) { grant.finishVerification(sameSite, cookieInfo, userAgent) }
                     finish()
@@ -272,7 +271,7 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
                 } else AndroidView(factory = {
                     WebView(it).apply {
                         try {
-                            profile = PlayerProfiles.openIfSupported(this, siteConfirmation = true)
+                            profile = PlayerProfiles.openPersistent(this, host)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.allowFileAccess = false
@@ -283,41 +282,40 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
                             settings.builtInZoomControls = true
                             settings.displayZoomControls = false
                             settings.setSupportMultipleWindows(true)
+                            settings.userAgentString = browserLikeUserAgent(settings.userAgentString)
                             val cm = compatCookieManager()
                             cm.setAcceptCookie(true)
-                            cm.setAcceptThirdPartyCookies(this, false)
+                            cm.setAcceptThirdPartyCookies(this, true)
                             setDownloadListener { _, _, _, _, _ -> }
                             webChromeClient = object : WebChromeClient() {
                                 override fun onPermissionRequest(request: PermissionRequest) = request.deny()
                             }
                             webViewClient = object : WebViewClient() {
-                                // 主文档错误可能先于首次 onPageStarted 到达。只在新的主文档请求发出时清除该地址的结果。
-                                private val failedDocuments = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
                                 private fun document(url: String) = url.substringBefore('#')
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                     val url = request.url.toString()
-                                    return !(allowed(url) || (!request.isForMainFrame && isCloudflareChallengeResource(url)))
+                                    return !(allowed(url) || isCloudflareChallengeResource(url))
                                 }
                                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                                     val url = request.url.toString()
-                                    if (request.isForMainFrame) failedDocuments.remove(document(url))
-                                    val allowResource = allowed(url) || (!request.isForMainFrame && isCloudflareChallengeResource(url))
+                                    val allowResource = allowed(url) ||
+                                        (!request.isForMainFrame && (isCloudflareChallengeResource(url) || isPublicHttpsSubresource(url)))
                                     return if (allowResource) null
                                     else WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(byteArrayOf()))
                                 }
                                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                                     loaded = false
-                                    if (!allowed(url)) { view.stopLoading(); failure = true }
+                                    if (!allowed(url) && !isCloudflareChallengeResource(url)) { view.stopLoading(); failure = true }
                                 }
                                 override fun onPageFinished(view: WebView, url: String) {
                                     val documentUrl = document(url)
-                                    loaded = allowed(url) && !failure && documentUrl == view.url?.let(::document) && documentUrl !in failedDocuments
+                                    loaded = allowed(url) && !failure && documentUrl == view.url?.let(::document)
                                 }
                                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                                     if (request.isForMainFrame) failure = true
                                 }
                                 override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                                    if (request.isForMainFrame) { failedDocuments.add(document(request.url.toString())); loaded = false }
+                                    // Cloudflare 403/503 人机验证页必须保留给用户完成交互，不直接标记失败。
                                 }
                                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                                     failure = true
@@ -329,15 +327,11 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
                     }
                 }, onRelease = { view ->
                     if (web === view) web = null
+                    runCatching { view.compatCookieManager().flush() }
                     view.webViewClient = WebViewClient()
                     view.webChromeClient = null
                     view.stopLoading()
                     view.destroy()
-                    if (useMultiProfile) {
-                        PlayerProfiles.releaseIfSupported(profile, context.applicationContext)
-                    } else {
-                        clearDefaultWebViewSessionAsync()
-                    }
                 }, modifier = Modifier.fillMaxWidth().weight(1f))
                 Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(enabled = !committing, onClick = cancel) { Text(prefs.tr("取消")) }

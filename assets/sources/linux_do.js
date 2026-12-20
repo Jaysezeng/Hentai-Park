@@ -328,7 +328,7 @@
   Park.register({
     key: 'linux_do',
     name: 'LINUX DO',
-    version: '0.0.2',
+    version: '0.0.3',
     minAppVersion: '0.13.6',
     type: 'article',
     category: 'forum',
@@ -600,6 +600,7 @@
     async fetchJson(path, opts = {}) {
       const target = new URL(path, HOME).href;
       const res = await this.http.get(target, {
+        timeout: 30000,
         headers: {
           Accept: 'application/json, text/plain, */*',
           'X-Requested-With': 'XMLHttpRequest',
@@ -609,6 +610,10 @@
       });
       if (res.status === 404) throw Park.error('NOT_FOUND', '话题不存在或已被删除');
       if (res.status === 429) throw Park.error('BLOCKED', '请求过于频繁，请稍后再试');
+      const rawBody = String(res.body || '');
+      if (/Just a moment|cf-challenge|_cf_chl_opt|challenges\.cloudflare\.com/i.test(rawBody)) {
+        throw Park.error('CONFIRM_REQUIRED', '站点需要在浏览器中确认后访问');
+      }
       if (res.status === 401 || res.status === 403) {
         const cookies = await this.cookies.get(HOME + '/');
         if (!cookies || !cookies._t) {
