@@ -183,6 +183,7 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
                             Text(state?.name?.takeIf{it.isNotBlank()} ?: prefs.tr("已登录"))
                             OutlinedButton(enabled=!busy,onClick={perform{
                                 sourceCall(context,prefs.proxy){s,r->s.signOut(source,r); HomeSnapshots.invalidate(context, source)}
+                                PersistentLoginWebViews.discard(source)
                                 PlayerProfiles.clearPersistent(source)
                                 val originUrl = manifest?.optJSONObject("network")?.optString("origin").orEmpty()
                                     .ifBlank { manifest?.optString("homepage").orEmpty() }
@@ -271,7 +272,7 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
             dismissButton={TextButton(onClick={edit=null}){Text(prefs.tr("取消"))}})
     }
     document?.let { address->manifest?.let { site->
-        SiteDocumentPage(source,site,address,webLogin,prefs,{document=null; if(openLogin) leave()}){
+        SiteDocumentPage(source,site,address,webLogin,prefs,{document=null}){
             document=null
             if(webLogin) perform{refreshAccount();if(state?.loggedIn==true)onSignedIn?.invoke()}
         }
@@ -281,53 +282,88 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
         val fields=account.optJSONArray("fields").objects()
         val input=remember{mutableStateMapOf<String,String>()}
         var warning by remember {mutableStateOf<String?>(null)}
+        var warningDetail by remember {mutableStateOf<String?>(null)}
+        var submitting by remember {mutableStateOf(false)}
         fun submit() {
-            val submitted=input.toMap();input.clear();signing=false
-            perform{
-                state=sourceCall(context,prefs.proxy){s,r->s.signIn(source,submitted,r).also { HomeSnapshots.invalidate(context, source) }}
-                if(state?.loggedIn==true)onSignedIn?.invoke()
+            if (submitting) return
+            val submitted = input.entries.associate { (k, v) -> k to v.trim() }
+                .filterValues { it.isNotEmpty() }
+            if (submitted.isEmpty()) return
+            submitting = true
+            warning = null
+            warningDetail = null
+            scope.launch {
+                try {
+                    val result = sourceCall(context, prefs.proxy) { s, r ->
+                        s.signIn(source, submitted, r).also { HomeSnapshots.invalidate(context, source) }
+                    }
+                    state = result
+                    if (result.loggedIn) {
+                        input.clear()
+                        signing = false
+                        onSignedIn?.invoke()
+                    } else {
+                        warning = "登录凭据无效或已过期，请检查 Token / Cookie 是否完整正确"
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    warning = LoginSessionLogic.loginErrorMessage(e.javaClass.simpleName, sourceMessage(e))
+                    warningDetail = "[${e.javaClass.simpleName}]${e.message?.take(100)?.let { " $it" }.orEmpty()}"
+                } finally {
+                    submitting = false
+                }
             }
         }
         val dismissLogin: () -> Unit = {
-            signing = false
-            if (openLogin) leave()
+            if (!submitting) signing = false
         }
         val loginUrlForDialog = resolveLoginUrl(account, manifest, options)
         AlertDialog(onDismissRequest=dismissLogin,title={Text(label(account.optString("title").ifBlank{"登录"}))},text={
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                if (submitting) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(prefs.tr("登录信息会发送给原站，登录会话会保存在本机。"))
                 account.optString("hint").takeIf{it.isNotBlank()}?.let{Text(label(it))}
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (loginUrlForDialog.isNotBlank()) {
-                        FilledTonalButton(onClick = {
+                        FilledTonalButton(enabled = !submitting, onClick = {
                             signing = false
                             webLogin = true
                             document = loginUrlForDialog
                         }) { Text(prefs.tr("改用网页登录")) }
                     }
-                    TextButton(onClick={
+                    TextButton(enabled = !submitting, onClick={
                         try {
                             val raw=context.getSystemService(android.content.ClipboardManager::class.java).primaryClip?.takeIf{it.itemCount>0}?.getItemAt(0)?.text?.toString().orEmpty()
                             val keys=fields.map {it.getString("key")}
-                            val values=pastedAccountFields(raw,keys,account.optString("type"))
-                            if(values.isEmpty()) warning=when(account.optString("type")) {
-                                "cookies"->"没有在剪贴板里识别到 Cookie";"session"->"授权会话格式无效";else->"没有在剪贴板里识别到账号和密码"
+                            val requiredKeys=fields.filter { !it.optBoolean("optional") }.map { it.getString("key") }
+                            val values=pastedAccountFields(raw,keys,account.optString("type"),requiredKeys)
+                            if(values.isEmpty()) {
+                                warning=when(account.optString("type")) {
+                                    "cookies"->"没有在剪贴板里识别到 Cookie";"session"->"授权会话格式无效";else->"没有在剪贴板里识别到账号和密码"
+                                }
+                                warningDetail = null
                             } else {
-                                input.putAll(values);warning=null
+                                input.putAll(values);warning=null;warningDetail=null
                                 if(fields.all{it.optBoolean("optional") || !input[it.getString("key")].isNullOrBlank()}) submit()
                             }
-                        } catch(_:SecurityException){warning="无法读取剪贴板，请重试"}
+                        } catch(_:SecurityException){warning="无法读取剪贴板，请重试"; warningDetail=null}
                     }){Text(prefs.tr("从剪贴板识别"))}
                 }
-                warning?.let{Text(prefs.tr(it))}
+                warning?.let{
+                    Text(prefs.tr(it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                warningDetail?.let { detail ->
+                    Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                }
                 for(field in fields){
                     val key=field.getString("key")
                     OptionField(input[key].orEmpty(),{input[key]=it},label(field.optString("label",key)),
                         false)
                 }
             }
-        },confirmButton={TextButton(enabled=input.values.any{it.isNotBlank()} &&
-            fields.all{it.optBoolean("optional") || !input[it.getString("key")].isNullOrBlank()},onClick=::submit){Text(prefs.tr("登录"))}},dismissButton={TextButton(onClick=dismissLogin){Text(prefs.tr("取消"))}})
+        },confirmButton={TextButton(enabled=!submitting && input.values.any{it.isNotBlank()} &&
+            fields.all{it.optBoolean("optional") || !input[it.getString("key")].isNullOrBlank()},onClick=::submit){Text(prefs.tr(if (submitting) "同步中…" else "登录"))}},dismissButton={TextButton(enabled=!submitting, onClick=dismissLogin){Text(prefs.tr("取消"))}})
     }
     if(confirmManaged)AlertDialog(onDismissRequest={confirmManaged=false},title={Text(prefs.tr("启用专用自动维护账号？"))},
         text={Text(prefs.tr("启用后将自动向哔咔注册一个专用账号。账号和密码只保存在本机，登录过期后自动重新登录；失败重试会复用同一账号。已有手动账号不会被替换。"))},

@@ -85,45 +85,31 @@ internal fun WebView.siteSessionCookies(
     siteDomains: List<String> = emptyList(),
     extraCookieUrls: List<String> = emptyList(),
 ): List<String> {
-    val host = requireNotNull(URI(address).host)
     val manager = compatCookieManager()
     runCatching { manager.flush() }
+    val (matchedDomain, urlsToQuery) = LoginSessionLogic.collectCookieQueryUrls(address, siteDomains, extraCookieUrls)
 
     if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)) {
-        val info = runCatching {
-            CookieManagerCompat.getCookieInfo(manager, address).map { header ->
-                // Chromium 会在 host-only 条目中写入无前导点的 Domain。导入时恢复其主机范围。
-                header.split(';').filterIndexed { index, field ->
-                    val hostOnlyDomain = field.substringBefore('=').trim().equals("domain", ignoreCase = true) &&
-                        field.substringAfter('=', "").trim().equals(host, ignoreCase = true)
-                    index == 0 || !hostOnlyDomain
-                }.joinToString(";")
-            }
-        }.getOrDefault(emptyList())
-        if (info.isNotEmpty()) return info
+        val groups = urlsToQuery.map { queryUrl ->
+            val queryHost = runCatching { URI(queryUrl).host }.getOrNull().orEmpty()
+            runCatching {
+                CookieManagerCompat.getCookieInfo(manager, queryUrl).map { header ->
+                    // Chromium 会在 host-only 条目中写入无前导点的 Domain。导入时恢复其主机范围。
+                    header.split(';').filterIndexed { index, field ->
+                        val hostOnlyDomain = queryHost.isNotEmpty() &&
+                            field.substringBefore('=').trim().equals("domain", ignoreCase = true) &&
+                            field.substringAfter('=', "").trim().equals(queryHost, ignoreCase = true)
+                        index == 0 || !hostOnlyDomain
+                    }.joinToString(";")
+                }
+            }.getOrDefault(emptyList())
+        }
+        val mergedInfo = LoginSessionLogic.mergeCookieHeaders(groups)
+        if (mergedInfo.isNotEmpty()) return mergedInfo
     }
 
     // 兼容未支持 GET_COOKIE_INFO 的系统 WebView（如 WebView < 119 或部分国产 ROM WebView）。
     // Android CookieManager.getCookie(url) 同样会返回 HttpOnly Cookie。
-    val matchedDomain = siteDomains
-        .map { it.trim().removePrefix("*.").removePrefix(".").lowercase(Locale.ROOT) }
-        .filter { d ->
-            d.isNotEmpty() && '.' in d &&
-                (host.equals(d, ignoreCase = true) || host.endsWith(".$d", ignoreCase = true))
-        }
-        .maxByOrNull { it.length }
-
-    val urlsToQuery = linkedSetOf(address)
-    matchedDomain?.let { urlsToQuery.add("https://$it/") }
-    for (extra in extraCookieUrls) {
-        val extraHost = runCatching { URI(extra).host }.getOrNull()
-        if (extraHost != null && (extraHost.equals(host, ignoreCase = true) ||
-                (matchedDomain != null && (extraHost.equals(matchedDomain, ignoreCase = true) ||
-                    extraHost.endsWith(".$matchedDomain", ignoreCase = true))))) {
-            urlsToQuery.add(extra)
-        }
-    }
-
     val merged = linkedMapOf<String, String>()
     for (queryUrl in urlsToQuery) {
         val rawHeader = runCatching { manager.getCookie(queryUrl) }.getOrNull().orEmpty()
@@ -178,9 +164,12 @@ internal fun SiteDocumentPage(
         if (login) site.optJSONObject("account")?.optString("cookieUrl").orEmpty().takeIf { it.isNotBlank() } else null
     }
     var attempt by remember { mutableIntStateOf(0) }
+    var sessionEpoch by remember { mutableIntStateOf(0) }
     var session by remember { mutableStateOf<SiteDocumentSession?>(null) }
     var failure by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
+    var reusedExistingView by remember { mutableStateOf(false) }
+    var initialUrlLoaded by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
     var hasRequestHeaders by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -198,22 +187,32 @@ internal fun SiteDocumentPage(
     var lastAutoSig by remember { mutableStateOf<String?>(null) }
     val exit by rememberUpdatedState(back)
 
-    LaunchedEffect(source, address, attempt, prefs.proxy) {
+    LaunchedEffect(source, address, attempt, sessionEpoch, prefs.proxy) {
         var acquired: SiteDocumentSession? = null
-        failure = false; notice = null; noticeDetail = null; loaded = false
-        parentReady = false; parentFailed = false
-        initialCookieSig = null; lastAutoSig = null
+        if (sessionEpoch == 0) {
+            failure = false; notice = null; noticeDetail = null
+            if (!reusedExistingView) {
+                loaded = false; parentReady = false; parentFailed = false
+            }
+            initialCookieSig = null; lastAutoSig = null
+        }
         try {
             sourceCall(context, prefs.proxy) { s, r -> acquired = s.siteDocument(source, address, login, r) }
             val grant = requireNotNull(acquired); session = grant
             while (grant.active()) { delay(350) }
-            failure = true
+            if (login) {
+                // 登录过程中后台状态刷新可能导致旧会话代数变更；静默重取会话，不销毁当前网页或打断用户登录。
+                sessionEpoch++
+            } else {
+                failure = true
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            failure = true
+            if (!login || main == null) failure = true
         } finally {
-            session = null; acquired?.close()
+            if (session === acquired) session = null
+            acquired?.close()
         }
     }
 
@@ -322,6 +321,7 @@ internal fun SiteDocumentPage(
             }
 
             override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (login && !child) PersistentLoginWebViews.discard(source)
                 pageFailed(); return true
             }
         }
@@ -346,6 +346,16 @@ internal fun SiteDocumentPage(
     LaunchedEffect(main, grant, prefs.proxy) {
         val view = main ?: return@LaunchedEffect
         val current = grant ?: return@LaunchedEffect
+        if (login && (reusedExistingView || initialUrlLoaded)) {
+            // 复用了上一次打开的活浏览器实例，直接保留当前网页进度，不重新刷新成空白登录页。
+            val existingUrl = view.url
+            if (!existingUrl.isNullOrBlank() && existingUrl != "about:blank") {
+                page = existingUrl
+                loaded = true
+                parentReady = true
+            }
+            return@LaunchedEffect
+        }
         try {
             check(withContext(Dispatchers.IO) { WebViewProxy.apply(prefs.proxy) })
             // 保留内置网页的持久化登录状态与 Cookie，不再每次打开都清空浏览器会话。
@@ -368,7 +378,22 @@ internal fun SiteDocumentPage(
             val headers = if (login) emptyMap() else current.requestHeaders()
             hasRequestHeaders = headers.isNotEmpty()
             if (current.active()) {
-                if (headers.isEmpty()) view.loadUrl(address) else view.loadUrl(address, headers)
+                val targetUrl = if (login) {
+                    val existing = runCatching {
+                        view.siteSessionCookies(cookieUrl ?: address, siteDomains, listOfNotNull(cookieUrl, address))
+                    }.getOrDefault(emptyList())
+                    val existingNames = existing.mapTo(mutableSetOf()) { it.substringBefore('=').trim() }
+                    LoginSessionLogic.chooseInitialLoginUrl(
+                        loginUrl = address,
+                        cookieUrl = cookieUrl,
+                        homepage = site.optString("homepage").takeIf { it.isNotBlank() },
+                        existingCookieNames = existingNames,
+                        requiredCookies = requiredCookies,
+                    )
+                } else address
+                initialUrlLoaded = true
+                if (login) PersistentLoginWebViews.markLoaded(source, view)
+                if (headers.isEmpty()) view.loadUrl(targetUrl) else view.loadUrl(targetUrl, headers)
             }
         } catch (e: CancellationException) {
             throw e
@@ -379,20 +404,32 @@ internal fun SiteDocumentPage(
 
     fun checkLogin(reportFailure: Boolean = true, requireLoaded: Boolean = true) {
         val view = (popup ?: main) ?: return
-        val current = grant ?: return
         val actual = view.url ?: return
-        if (checking || (requireLoaded && !loaded) || failure || !siteUrl(actual)) return
-        fun stillActive() = (popup ?: main) === view && !failure && current.active()
+        if (checking || (requireLoaded && !loaded) || failure) return
+        val syncTargets = LoginSessionLogic.collectSyncTargets(actual, cookieUrl) { candidate ->
+            runCatching { allowedSiteDocument(URI(candidate), site) }.getOrDefault(false)
+        }
+        if (syncTargets.isEmpty()) return
+        fun stillActive() = (popup ?: main) === view && !failure
         checking = true; if (reportFailure) { notice = null; noticeDetail = null }
         scope.launch {
             var stage = "cookies"
+            var tempGrant: SiteDocumentSession? = null
             try {
-                val cookieInfo = view.siteSessionCookies(actual, siteDomains, listOfNotNull(cookieUrl))
                 val userAgent = browserLikeUserAgent(view.settings.userAgentString)
+                val targetPayloads = syncTargets.map { target ->
+                    target to view.siteSessionCookies(target, siteDomains, listOfNotNull(cookieUrl, actual))
+                }
                 if (!stillActive()) return@launch
                 val status = sourceCall(context, prefs.proxy) { s, r ->
+                    val currentGrant = grant?.takeIf { it.active() }
+                        ?: s.siteDocument(source, address, true, r).also { tempGrant = it }
                     stage = "sync"
-                    current.finishVerification(actual, cookieInfo, userAgent)
+                    for ((targetUrl, cookiesForTarget) in targetPayloads) {
+                        if (currentGrant.allows(targetUrl)) {
+                            currentGrant.finishVerification(targetUrl, cookiesForTarget, userAgent)
+                        }
+                    }
                     HomeSnapshots.invalidate(context, source)
                     stage = "account"
                     s.siteAccount(source, r)
@@ -405,10 +442,11 @@ internal fun SiteDocumentPage(
                 throw e
             } catch (e: Exception) {
                 if (reportFailure && stillActive()) {
-                    notice = sourceMessage(e)
+                    notice = LoginSessionLogic.loginErrorMessage(e.javaClass.simpleName, sourceMessage(e))
                     noticeDetail = "[$stage] ${e.javaClass.simpleName}${e.message?.take(100)?.let { ": $it" }.orEmpty()}"
                 }
             } finally {
+                tempGrant?.close()
                 checking = false
             }
         }
@@ -417,19 +455,23 @@ internal fun SiteDocumentPage(
     fun probeAutoLogin() {
         if (!login || checking || failure) return
         val view = (popup ?: main) ?: return
-        val current = grant ?: return
-        if (!current.active()) return
         val actual = view.url ?: return
-        if (!siteUrl(actual)) return
+        val checkUrl = when {
+            siteUrl(actual) -> actual
+            cookieUrl != null && runCatching { allowedSiteDocument(URI(cookieUrl), site) }.getOrDefault(false) -> cookieUrl
+            else -> return
+        }
         val cookies = runCatching {
-            view.siteSessionCookies(actual, siteDomains, listOfNotNull(cookieUrl))
+            view.siteSessionCookies(checkUrl, siteDomains, listOfNotNull(cookieUrl, actual))
         }.getOrDefault(emptyList())
         val names = cookies.mapTo(mutableSetOf()) { it.substringBefore('=').trim() }
         val sig = cookies.sorted().joinToString("\n")
         if (initialCookieSig == null && loaded) {
             initialCookieSig = sig
         }
-        val hasAllRequired = requiredCookies.isNotEmpty() && requiredCookies.all { it in names }
+        val hasAllRequired = requiredCookies.isNotEmpty() && requiredCookies.all { req ->
+            names.any { it.equals(req, ignoreCase = true) }
+        }
         val hasForumAuthCookie = requiredCookies.isEmpty() && names.any { it.endsWith("_winduser", ignoreCase = true) }
         val navigatedWithNewCookies = requiredCookies.isEmpty() && loaded &&
             initialCookieSig != null && sig.isNotEmpty() && sig != initialCookieSig &&
@@ -446,11 +488,12 @@ internal fun SiteDocumentPage(
     LaunchedEffect(pageFinishedTick) {
         if (pageFinishedTick > 0 && login) probeAutoLogin()
     }
-    LaunchedEffect(login, grant) {
-        if (!login || grant == null) return@LaunchedEffect
-        while (grant.active()) {
-            delay(1200)
+    LaunchedEffect(login, main) {
+        if (!login || main == null) return@LaunchedEffect
+        delay(400)
+        while (true) {
             probeAutoLogin()
+            delay(1000)
         }
     }
 
@@ -474,10 +517,20 @@ internal fun SiteDocumentPage(
                     ParkTool(prefs.tr("刷新"), R.drawable.refresh_action, enabled = !checking) {
                         if (failure) attempt++ else (popup ?: main)?.reload()
                     }
+                    if (login) {
+                        TextButton(
+                            enabled = !checking,
+                            onClick = {
+                                notice = null; noticeDetail = null; failure = false
+                                (popup ?: main)?.loadUrl(address)
+                            },
+                        ) { Text(prefs.tr("登录页")) }
+                    }
                     Spacer(Modifier.weight(1f))
                     if (login) {
+                        val canSyncNow = siteUrl(page) || (cookieUrl != null && runCatching { allowedSiteDocument(URI(cookieUrl), site) }.getOrDefault(false))
                         Button(
-                            enabled = !checking && !failure && siteUrl(page),
+                            enabled = !checking && !failure && canSyncNow,
                             onClick = { checkLogin(reportFailure = true, requireLoaded = false) },
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         ) {
@@ -515,25 +568,54 @@ internal fun SiteDocumentPage(
                     )
                 }
                 if (failure) {
-                    Failure("站点加载失败，请重试", prefs::tr) { attempt++ }
-                } else if (grant == null) {
+                    Failure("站点加载失败，请重试", prefs::tr) {
+                        if (login) PersistentLoginWebViews.discard(source)
+                        reusedExistingView = false
+                        initialUrlLoaded = false
+                        attempt++
+                    }
+                } else if (grant == null && main == null) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
-                } else key(grant) {
+                } else key(if (login) "$source:$attempt" else grant) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         AndroidView(
                             factory = { ctx ->
-                                WebView(ctx).also { view ->
-                                    profile = PlayerProfiles.openPersistent(view, BrowserFastPath.persistentProfileKey(address, source))
-                                    setup(view, false)
-                                    main = view
+                                if (login) {
+                                    val profileKey = BrowserFastPath.persistentProfileKey(cookieUrl ?: address, source)
+                                    val (entry, alreadyLoaded) = PersistentLoginWebViews.acquire(ctx, source, profileKey) { view ->
+                                        setup(view, false)
+                                    }
+                                    profile = entry.profile
+                                    reusedExistingView = alreadyLoaded
+                                    if (alreadyLoaded) {
+                                        initialUrlLoaded = true
+                                        val existingUrl = entry.view.url
+                                        if (!existingUrl.isNullOrBlank() && existingUrl != "about:blank") {
+                                            page = existingUrl
+                                            loaded = true
+                                            parentReady = true
+                                        }
+                                    }
+                                    main = entry.view
+                                    entry.view
+                                } else {
+                                    WebView(ctx).also { view ->
+                                        profile = PlayerProfiles.openPersistent(view, BrowserFastPath.persistentProfileKey(address, source))
+                                        setup(view, false)
+                                        main = view
+                                    }
                                 }
                             },
                             onRelease = { view ->
                                 if (main === view) main = null
-                                runCatching { view.compatCookieManager().flush() }
-                                shutdown(view)
+                                if (login) {
+                                    PersistentLoginWebViews.release(source, view)
+                                } else {
+                                    runCatching { view.compatCookieManager().flush() }
+                                    shutdown(view)
+                                }
                             },
                             modifier = Modifier.fillMaxSize(),
                         )

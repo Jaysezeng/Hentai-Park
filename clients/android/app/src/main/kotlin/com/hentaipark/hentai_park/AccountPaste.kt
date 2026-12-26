@@ -25,7 +25,12 @@ private fun normalizeCookieHeaderInput(text: String): String {
     return pairs.entries.joinToString("; ") { "${it.key}=${it.value}" }
 }
 
-internal fun pastedAccountFields(raw: String, keys: List<String>, kind: String): Map<String, String> {
+internal fun pastedAccountFields(
+    raw: String,
+    keys: List<String>,
+    kind: String,
+    requiredKeys: List<String> = keys,
+): Map<String, String> {
     val text = raw.trim()
     if (text.isEmpty() || keys.isEmpty() || text.length > 262144) return emptyMap()
     if (kind == "session" && keys.size == 1) return mapOf(keys.first() to text)
@@ -83,7 +88,17 @@ internal fun pastedAccountFields(raw: String, keys: List<String>, kind: String):
         val value = field.trimEnd { it.isWhitespace() || it == ';' || it == ',' }.trim('"', '\'')
         if (value.isNotEmpty()) values[hit.first] = value
     }
-    if (values.isNotEmpty() || kind == "cookies") return values
+    if (values.isNotEmpty()) return values
+    if (kind == "cookies") {
+        // 剪贴板是纯单个 Token（如 X 的 auth_token、LINUX DO 的 _t、Pixiv 的 PHPSESSID），直接填入唯一必填字段。
+        val singleTarget = requiredKeys.singleOrNull() ?: keys.singleOrNull()
+        val bareToken = text.trim('"', '\'', ';', ',')
+        if (singleTarget != null && bareToken.length >= 16 &&
+            bareToken.none { it.isWhitespace() || it == '=' || it == ';' || it == ':' }) {
+            return mapOf(singleTarget to bareToken)
+        }
+        return emptyMap()
+    }
     if (keys.size == 1) return mapOf(keys[0] to text)
     val lines = text.lines().map(String::trim).filter(String::isNotEmpty)
     if (lines.size > 1) return mapOf(keys[0] to lines[0], keys[1] to lines[1])

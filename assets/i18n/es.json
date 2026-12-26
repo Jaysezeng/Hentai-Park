@@ -2246,5 +2246,13 @@
   "正在完成 LINUX DO 授权登录…": "Completando inicio de sesión en LINUX DO…",
   "登录失败，请重试": "Error al iniciar sesión, inténtalo de nuevo",
   "完成安全验证后会自动返回；若页面已正常显示，可点下方按钮继续": "Volverá automáticamente tras verificar; pulsa el botón inferior si la página ya cargó",
-  "验证已通过，正在返回…": "Verificación completada, volviendo…"
+  "验证已通过，正在返回…": "Verificación completada, volviendo…",
+  "登录页": "Página de acceso",
+  "登录凭据无效或已过期，请检查 Token / Cookie 是否完整正确": "Credenciales no válidas o caducadas. Revisa tu token o cookie.",
+  "站点拒绝了本次登录验证（可能是 Token 含非法字符、账号受限或风控拦截）": "El sitio rechazó la verificación de acceso.",
+  "验证登录状态超时，请检查代理或网络后重试": "Tiempo de espera agotado al verificar el acceso.",
+  "网络连接失败，请检查代理设置后重试": "Error de conexión. Revisa la configuración de proxy.",
+  "无法解析站点域名，请检查网络或代理": "No se pudo resolver el dominio del sitio.",
+  "站点返回了非预期页面，可能触发了人机验证或接口变化，请改用网页登录": "Respuesta inesperada del sitio. Prueba el inicio de sesión web.",
+  "站点需要先完成安全验证，请点击「改用网页登录」过盾": "Se requiere verificación de seguridad. Usa el inicio web."
 }
