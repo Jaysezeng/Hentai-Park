@@ -9,6 +9,30 @@
 
   const HOME = 'https://linux.do';
   const PAGE_SIZE = 20;
+  const TOPIC_CACHE_TTL_MS = 30_000;
+  const TOPIC_CACHE_MAX = 12;
+  const topicCache = new Map();
+
+  function getCachedTopic(key) {
+    const hit = topicCache.get(key);
+    if (!hit) return null;
+    if (Date.now() - hit.ts > TOPIC_CACHE_TTL_MS) {
+      topicCache.delete(key);
+      return null;
+    }
+    return hit.data;
+  }
+
+  function setCachedTopic(key, data) {
+    if (!data || typeof data !== 'object') return;
+    if (topicCache.has(key)) topicCache.delete(key);
+    topicCache.set(key, { ts: Date.now(), data });
+    while (topicCache.size > TOPIC_CACHE_MAX) {
+      const oldest = topicCache.keys().next().value;
+      if (oldest === undefined) break;
+      topicCache.delete(oldest);
+    }
+  }
 
   const SORT_OPTION = {
     key: 'order',
@@ -390,7 +414,7 @@
   Park.register({
     key: 'linux_do',
     name: 'LINUX DO',
-    version: '0.0.4',
+    version: '0.0.5',
     minAppVersion: '0.13.6',
     type: 'article',
     category: 'forum',
@@ -715,8 +739,9 @@
       if (res.status === 404) throw Park.error('NOT_FOUND', '话题不存在或已被删除');
       if (res.status === 429) throw Park.error('BLOCKED', '请求过于频繁，请稍后再试');
       const rawBody = String(res.body || '');
-      if (/Just a moment|cf-challenge|_cf_chl_opt|challenges\.cloudflare\.com/i.test(rawBody)) {
-        throw Park.error('CONFIRM_REQUIRED', '站点需要在浏览器中确认后访问');
+      const cfMitigated = String(res.headers?.['cf-mitigated'] || res.headers?.['Cf-Mitigated'] || '').toLowerCase() === 'challenge';
+      if (cfMitigated || /Just a moment|cf-challenge|_cf_chl_opt|challenges\.cloudflare\.com/i.test(rawBody)) {
+        throw Park.error('CONFIRM_REQUIRED', '站点需要在浏览器中确认后访问', { url: HOME + '/challenge', status: res.status });
       }
       if (res.status === 401 || res.status === 403) {
         const cookies = await this.cookies.get(HOME + '/');
@@ -892,6 +917,7 @@
     async detail(value) {
       const id = validTid(value);
       const data = await this.fetchJson(`/t/${id}.json`);
+      setCachedTopic(id, data);
       const posts = Array.isArray(data?.post_stream?.posts) ? data.post_stream.posts : [];
       const op = posts[0];
       if (!data?.title || !op) throw Park.error('PARSE', '帖子正文解析失败');
@@ -949,14 +975,24 @@
       if (req.parentId) return { items: [], page, hasNext: false };
 
       const sort = req.sort === 'author' ? 'author' : 'default';
-      let topicData = await this.fetchJson(`/t/${id}.json`);
+      let topicData = getCachedTopic(id);
+      if (!topicData) {
+        topicData = await this.fetchJson(`/t/${id}.json`);
+        setCachedTopic(id, topicData);
+      }
       const initialPosts = Array.isArray(topicData?.post_stream?.posts) ? topicData.post_stream.posts : [];
       const op = initialPosts[0];
       const opId = op ? op.id : null;
       const opUsername = op?.username || '';
 
       if (sort === 'author' && opUsername) {
-        topicData = await this.fetchJson(`/t/${id}.json?username_filters=${encodeURIComponent(opUsername)}`);
+        const authorKey = `${id}:author:${opUsername}`;
+        let authorData = getCachedTopic(authorKey);
+        if (!authorData) {
+          authorData = await this.fetchJson(`/t/${id}.json?username_filters=${encodeURIComponent(opUsername)}`);
+          setCachedTopic(authorKey, authorData);
+        }
+        topicData = authorData;
       }
 
       const stream = Array.isArray(topicData?.post_stream?.stream) ? topicData.post_stream.stream : [];

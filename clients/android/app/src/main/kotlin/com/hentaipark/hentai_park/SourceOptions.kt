@@ -184,6 +184,11 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
                             OutlinedButton(enabled=!busy,onClick={perform{
                                 sourceCall(context,prefs.proxy){s,r->s.signOut(source,r); HomeSnapshots.invalidate(context, source)}
                                 PlayerProfiles.clearPersistent(source)
+                                val originUrl = manifest?.optJSONObject("network")?.optString("origin").orEmpty()
+                                    .ifBlank { manifest?.optString("homepage").orEmpty() }
+                                if (originUrl.isNotBlank()) {
+                                    PlayerProfiles.clearPersistent(BrowserFastPath.persistentProfileKey(originUrl, source))
+                                }
                                 onSourceChanged()
                                 state=null
                                 refreshAccount()

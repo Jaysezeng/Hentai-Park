@@ -525,7 +525,7 @@ internal fun SiteDocumentPage(
                         AndroidView(
                             factory = { ctx ->
                                 WebView(ctx).also { view ->
-                                    profile = PlayerProfiles.openPersistent(view, source)
+                                    profile = PlayerProfiles.openPersistent(view, BrowserFastPath.persistentProfileKey(address, source))
                                     setup(view, false)
                                     main = view
                                 }

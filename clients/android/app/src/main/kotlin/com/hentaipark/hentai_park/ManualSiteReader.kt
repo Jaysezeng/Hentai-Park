@@ -191,14 +191,19 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val host = remember(address) { URI(address).host }
-    val useMultiProfile = remember { supportsMultiProfileWebView() }
+    val profileKey = remember(address) { BrowserFastPath.persistentProfileKey(address, host) }
+    val isLightweightChallenge = remember(address) { BrowserFastPath.isLightweightChallengePath(address) }
     var failure by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
+    var hasStartedLoad by remember { mutableStateOf(false) }
     var profile by remember { mutableStateOf<String?>(null) }
     var web by remember { mutableStateOf<WebView?>(null) }
     var session by remember { mutableStateOf<SiteDocumentSession?>(null) }
     var committing by remember { mutableStateOf(false) }
     var sawChallenge by remember { mutableStateOf(false) }
+    var initialClearance by remember(address) { mutableStateOf<String?>(null) }
+    var lastMainCfMitigated by remember(address) { mutableStateOf(false) }
+    val mainFrameCfMitigated = remember(address) { java.util.concurrent.ConcurrentHashMap<String, Boolean>() }
     fun allowed(raw: String): Boolean = try {
         val uri = URI(raw)
         uri.scheme.equals("https", true) && uri.host.equals(host, true) &&
@@ -212,6 +217,9 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
             return@LaunchedEffect
         }
         if (confirmation == null && playback == null) {
+            initialClearance = runCatching {
+                BrowserFastPath.extractCookieValue(view.siteSessionCookies(address, listOf(host)), "cf_clearance")
+            }.getOrNull()
             view.loadUrl(address)
             return@LaunchedEffect
         }
@@ -232,8 +240,13 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
                 }
             }
             runCatching { cookies.flush() }
+            initialClearance = runCatching {
+                BrowserFastPath.extractCookieValue(view.siteSessionCookies(address, listOf(host)), "cf_clearance")
+            }.getOrNull()
             if (!grant.active()) { failure = true; return@LaunchedEffect }
             session = grant
+            mainFrameCfMitigated.clear()
+            lastMainCfMitigated = false
             view.loadUrl(address, grant.requestHeaders())
             awaitCancellation()
         } catch (e: CancellationException) { throw e }
@@ -241,18 +254,18 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
         finally { session = null; window?.close() }
     }
 
-    fun confirm() {
+    fun confirm(allowInteractive: Boolean = false) {
         if (confirmation == null && playback == null) { finish(); return }
         val view = web ?: return
         val grant = session ?: return
         val sameSite = view.url?.takeIf(::allowed) ?: return
-        if (!loaded || failure || committing || confirmation?.canReadAgain() == false || !grant.active()) return
+        if ((!loaded && !allowInteractive) || failure || committing || confirmation?.canReadAgain() == false || !grant.active()) return
         committing = true
         scope.launch {
             try {
                 val cookieInfo = view.siteSessionCookies(sameSite, listOf(host))
                 val userAgent = browserLikeUserAgent(view.settings.userAgentString)
-                if (loaded && view.url == sameSite) {
+                if ((loaded || allowInteractive) && view.url == sameSite) {
                     withContext(Dispatchers.IO) { grant.finishVerification(sameSite, cookieInfo, userAgent) }
                     finish()
                 }
@@ -262,14 +275,14 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
         }
     }
 
-    // 移植自 FluxDo 的自动过盾收口：一旦 Cloudflare 挑战通过并渲染出正常站点页面，自动同步 Cookie 并返回重试。
+    // 移植自 FluxDo 的快速过盾收口：250ms 探测，一旦跳离 CF 挑战或签发新 cf_clearance 立即同步并返回，不等整页 SPA 资源下载。
     LaunchedEffect(web, session, confirmation, playback) {
         if (confirmation == null && playback == null) return@LaunchedEffect
         while (true) {
-            delay(700)
+            delay(BrowserFastPath.MANUAL_VERIFY_POLL_MS)
             val view = web ?: continue
             val grant = session ?: continue
-            if (!loaded || failure || committing || !grant.active()) continue
+            if (failure || committing || !grant.active()) continue
             val currentUrl = view.url?.takeIf(::allowed) ?: continue
             val probe = suspendCancellableCoroutine<String?> { cont ->
                 view.evaluateJavascript(
@@ -277,25 +290,38 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
                       const t = (document.title || '').trim();
                       const h = document.documentElement?.outerHTML || '';
                       const cf = /^(?:Just a moment|Attention Required|请稍候|請稍候|请稍等|請稍等)/i.test(t) ||
-                        !!document.querySelector('#challenge-form,#cf-challenge-running') ||
+                        !!document.querySelector('#challenge-form,#cf-challenge-running,.cf-turnstile') ||
                         /(?:window\.)?_cf_chl_opt\s*=/i.test(h);
                       if (cf) return 'cf';
-                      if (document.readyState !== 'complete') return 'loading';
+                      if (document.readyState === 'loading' || h.length < 64) return 'loading';
                       if (document.querySelector('#data-preloaded,[data-preloaded]')) return 'ready_preloaded';
                       return 'ready';
                     })()""".trimIndent()
                 ) { raw -> if (cont.isActive) cont.resume(raw) }
             }?.trim('"')
-            if (probe == "cf") {
-                sawChallenge = true
-                continue
-            }
             val cookies = runCatching { view.siteSessionCookies(currentUrl, listOf(host)) }.getOrDefault(emptyList())
-            val hasClearance = cookies.any { it.startsWith("cf_clearance=", ignoreCase = true) }
-            if (probe == "ready_preloaded" || (probe == "ready" && (sawChallenge || hasClearance))) {
-                delay(400)
-                confirm()
-                return@LaunchedEffect
+            val currentClearance = BrowserFastPath.extractCookieValue(cookies, "cf_clearance")
+            when (
+                BrowserFastPath.evaluateManualSiteAutoClose(
+                    hasStartedLoad = hasStartedLoad,
+                    currentUrlAllowed = true,
+                    lastMainCfMitigated = lastMainCfMitigated,
+                    probe = probe,
+                    loaded = loaded,
+                    sawChallenge = sawChallenge,
+                    initialClearance = initialClearance,
+                    currentClearance = currentClearance,
+                    isLightweightChallengePath = isLightweightChallenge,
+                )
+            ) {
+                BrowserFastPath.AutoCloseDecision.MARK_CHALLENGE_AND_WAIT -> {
+                    sawChallenge = true
+                }
+                BrowserFastPath.AutoCloseDecision.AUTO_CONFIRM -> {
+                    confirm(allowInteractive = true)
+                    return@LaunchedEffect
+                }
+                BrowserFastPath.AutoCloseDecision.WAIT -> Unit
             }
         }
     }
@@ -315,10 +341,11 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
                 if (failure) {
                     Text(prefs.tr("站点加载失败，请重试"),
                         Modifier.weight(1f).padding(16.dp))
-                } else AndroidView(factory = {
+                } else Box(Modifier.fillMaxWidth().weight(1f)) {
+                    AndroidView(factory = {
                     WebView(it).apply {
                         try {
-                            profile = PlayerProfiles.openPersistent(this, host)
+                            profile = PlayerProfiles.openPersistent(this, profileKey)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.allowFileAccess = false
@@ -345,6 +372,9 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
                                 }
                                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                                     val url = request.url.toString()
+                                    if (request.isForMainFrame) {
+                                        mainFrameCfMitigated.remove(document(url))
+                                    }
                                     val allowResource = allowed(url) ||
                                         (!request.isForMainFrame && (isCloudflareChallengeResource(url) || isPublicHttpsSubresource(url)))
                                     return if (allowResource) null
@@ -352,7 +382,13 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
                                 }
                                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                                     loaded = false
-                                    if (!allowed(url) && !isCloudflareChallengeResource(url)) { view.stopLoading(); failure = true }
+                                    if (allowed(url)) {
+                                        hasStartedLoad = true
+                                        lastMainCfMitigated = mainFrameCfMitigated[document(url)] == true
+                                    } else if (!isCloudflareChallengeResource(url)) {
+                                        view.stopLoading()
+                                        failure = true
+                                    }
                                 }
                                 override fun onPageFinished(view: WebView, url: String) {
                                     val documentUrl = document(url)
@@ -362,7 +398,19 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
                                     if (request.isForMainFrame) failure = true
                                 }
                                 override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                                    // Cloudflare 403/503 人机验证页必须保留给用户完成交互，不直接标记失败。
+                                    // Cloudflare 403/503 人机验证页必须保留给用户完成交互，同时标记挑战状态防止误关。
+                                    if (request.isForMainFrame) {
+                                        val isCf = response.responseHeaders?.entries?.any {
+                                            it.key.equals("cf-mitigated", ignoreCase = true) &&
+                                                it.value.equals("challenge", ignoreCase = true)
+                                        } == true || response.statusCode == 403 || response.statusCode == 503
+                                        if (isCf) {
+                                            val key = document(request.url.toString())
+                                            mainFrameCfMitigated[key] = true
+                                            lastMainCfMitigated = true
+                                            sawChallenge = true
+                                        }
+                                    }
                                 }
                                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                                     failure = true
@@ -379,10 +427,27 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
                     view.webChromeClient = null
                     view.stopLoading()
                     view.destroy()
-                }, modifier = Modifier.fillMaxWidth().weight(1f))
+                }, modifier = Modifier.fillMaxSize())
+                    if (committing) {
+                        Surface(
+                            modifier = Modifier.fillMaxSize(),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        ) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                                Column(
+                                    horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    CircularProgressIndicator()
+                                    Text(prefs.tr("验证已通过，正在返回…"), style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                        }
+                    }
+                }
                 Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(enabled = !committing, onClick = cancel) { Text(prefs.tr("取消")) }
-                    Button(enabled = loaded && !failure && !committing, onClick = ::confirm) { Text(prefs.tr(action)) }
+                    Button(enabled = loaded && !failure && !committing, onClick = { confirm(allowInteractive = false) }) { Text(prefs.tr(action)) }
                 }
             }
         }

@@ -118,8 +118,8 @@ internal object AndroidSources {
 /** Android 浏览器模式的共享请求执行器，Cookie 保存在每个源独立的 WebView Profile。 */
 private class AndroidSourceBrowser(private val context: Context) : SourceBrowser {
     private val multiProfile = supportsMultiProfileWebView()
-    private val maxEntries = if (multiProfile) 3 else 1
-    private val idleEvictMs = 30_000L
+    private val maxEntries = BrowserFastPath.BROWSER_MAX_ENTRIES
+    private val idleEvictMs = BrowserFastPath.BROWSER_IDLE_EVICT_MS
     private val handler = Handler(Looper.getMainLooper())
     // Admission is per WebView in execute(). Same-site readers share one page and queue.
     @Volatile private var backgroundSince = 0L
@@ -171,6 +171,7 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
     }
 
     private fun observeEntryChallenge(entry: Entry, url: String) {
+        if (entry.isBlankDocument) return
         val generation = entry.generation
         if (entry.inFlight <= 0) return
         if (entry.challengeGeneration == generation) return
@@ -209,6 +210,7 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
         val documentStatuses: ConcurrentHashMap<String, Int> = ConcurrentHashMap(),
         var documentConsumed: Boolean = false,
         var documentDomains: org.json.JSONArray? = null,
+        var isBlankDocument: Boolean = false,
         var challengeGeneration: Long = -1,
         var inFlight: Int = 0,
         var lastUsedAt: Long = SystemClock.elapsedRealtime(),
@@ -327,8 +329,12 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
                 result.complete("{\"error\":\"CANCELLED\"}")
                 return
             }
-            val blankDocument = !input.optBoolean("allowDocument", true) ||
-                (mediaSession == null && input.optString("redirect") == "error")
+            val blankDocument = BrowserFastPath.shouldUseBlankDocument(
+                allowDocument = input.optBoolean("allowDocument", true),
+                mediaSession = mediaSession,
+                redirect = input.optString("redirect"),
+                canReadDocument = canReadDocument(input),
+            )
             val baseKey = "$source\u0000${origin.lowercase()}" + when {
                 mediaSession != null -> "\u0000media:$mediaSession"
                 blankDocument -> "\u0000blank"
@@ -355,7 +361,7 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
                     }
                     return
                 }
-                create(entryKey, source, mediaSession).also { entries[entryKey] = it }
+                create(entryKey, source, host, mediaSession, resetContext = input.optBoolean("resetContext")).also { entries[entryKey] = it }
             }
             entry.inFlight++
             entry.requests.add(result)
@@ -431,12 +437,15 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
                     { err -> result.complete("{\"error\":\"$err\"}") },
                 )
                 val originUri = Uri.parse(origin)
-                val sameOrigin = entry.ready && entry.view.url?.let { current ->
-                    val cur = Uri.parse(current)
-                    cur.scheme.equals("https", true) && cur.port in listOf(-1, 443) &&
-                        (cur.host.equals(originUri.host, true) ||
-                            (mediaSession != null && allowedHost(cur.host.orEmpty(), domains)))
-                } == true
+                val sameOrigin = entry.ready && (
+                    entry.view.url?.let { current ->
+                        val cur = Uri.parse(current)
+                        cur.scheme.equals("https", true) && cur.port in listOf(-1, 443) &&
+                            (cur.host.equals(originUri.host, true) ||
+                                (mediaSession != null && allowedHost(cur.host.orEmpty(), domains)))
+                    } == true ||
+                    (entry.isBlankDocument && entry.origin?.let { Uri.parse(it).host.equals(originUri.host, true) } == true)
+                )
                 val loadingSameOrigin = entry.loading && entry.origin?.let { loadingUrl ->
                     Uri.parse(loadingUrl).host.equals(originUri.host, true)
                 } == true
@@ -485,20 +494,8 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
             }
         }
         if (cookies == null || cookies.length() == 0) {
-            if (!multiProfile) {
-                // 共享默认 CookieManager 时不要清库，避免误删其他站点已登录态和 Cloudflare 通行证。
-                seeded(true)
-                return
-            }
-            entry.seeding = true
-            try {
-                manager.removeAllCookies {
-                    runCatching { manager.flush() }
-                    seeded(true)
-                }
-            } catch (_: RuntimeException) {
-                seeded(false)
-            }
+            // 持久化 Profile 或默认共享 CookieManager 均保留浏览器自身已通过的 cf_clearance 与登录态，不清空整库。
+            seeded(true)
             return
         }
         val items = buildList {
@@ -542,21 +539,32 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
     private fun documentKey(url: String): String = url.substringBefore('#')
 
     private fun navigateForTask(entry: Entry, targetUrl: String, task: PageTask, blankDocument: Boolean = false) {
+        val effectiveTarget = if (blankDocument && !targetUrl.endsWith("/")) {
+            val uri = runCatching { Uri.parse(targetUrl) }.getOrNull()
+            if (uri != null && uri.path.isNullOrEmpty() && uri.query == null) "$targetUrl/" else targetUrl
+        } else targetUrl
         val switching = entry.origin != null
         entry.mediaReadyGeneration = -1
-        entry.origin = targetUrl
-        entry.documentRequest = targetUrl
-        entry.navigationUrl = targetUrl
+        entry.origin = effectiveTarget
+        entry.documentRequest = effectiveTarget
+        entry.navigationUrl = effectiveTarget
         entry.documentStatus = 200
-        entry.documentStatuses.remove(documentKey(targetUrl))
+        entry.documentStatuses.remove(documentKey(effectiveTarget))
         entry.documentConsumed = false
+        entry.isBlankDocument = blankDocument
         entry.refreshing = false
         entry.ready = false
         entry.loading = true
         entry.waiting += task
         if (switching) entry.view.stopLoading()
-        if (blankDocument) entry.view.loadDataWithBaseURL(targetUrl, "<html><body></body></html>", "text/html", "UTF-8", null)
-        else entry.view.loadUrl(targetUrl)
+        if (blankDocument) entry.view.loadDataWithBaseURL(
+            effectiveTarget,
+            "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body></body></html>",
+            "text/html",
+            "UTF-8",
+            effectiveTarget,
+        )
+        else entry.view.loadUrl(effectiveTarget)
     }
 
     private fun drainWaiting(entry: Entry, failCode: String? = null) {
@@ -636,9 +644,13 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
         }
     }
 
-    private fun create(entryKey: String, source: String, mediaSession: String?): Entry {
+    private fun create(entryKey: String, source: String, host: String, mediaSession: String?, resetContext: Boolean = false): Entry {
         val view = WebView(context)
-        val profile = PlayerProfiles.openIfSupported(view)
+        val profile = if (mediaSession == null && !resetContext) {
+            PlayerProfiles.openPersistent(view, BrowserFastPath.persistentProfileKey(host, source))
+        } else {
+            PlayerProfiles.openIfSupported(view)
+        }
         installChallengeInput(view)
         lateinit var entry: Entry
         view.visibility = View.VISIBLE
@@ -693,7 +705,26 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
                 }
             }
             override fun onPageFinished(view: WebView, url: String) {
-                if (url != view.url || entries[entry.key] !== entry) return
+                if (entries[entry.key] !== entry) return
+                if (entry.isBlankDocument && entry.loading) {
+                    val expectedHost = entry.origin?.let { Uri.parse(it).host.orEmpty() }.orEmpty()
+                    val finishedHost = Uri.parse(url).host.orEmpty()
+                    // 忽略新建 WebView 初始的 about:blank 回调，等待同源 loadDataWithBaseURL 完成。
+                    if (expectedHost.isNotEmpty() && !finishedHost.equals(expectedHost, ignoreCase = true)) return
+                    val domains = entry.waiting.firstOrNull()?.domains ?: entry.documentDomains
+                    if (allowedHost(finishedHost, domains)) {
+                        entry.loading = false
+                        entry.ready = true
+                        drainWaiting(entry)
+                    } else {
+                        entry.loading = false
+                        entry.ready = false
+                        view.stopLoading()
+                        drainWaiting(entry, failCode = "BLOCKED")
+                    }
+                    return
+                }
+                if (url != view.url) return
                 entry.documentStatuses[documentKey(url)]?.let { entry.documentStatus = it }
                 if (entry.refreshing && !entry.loading) {
                     if (view.url != url) return
@@ -847,9 +878,11 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
 
     private fun requireConfirmation(input: JSONObject, result: CompletableFuture<String>, status: Int) {
         val rawUrl = input.getString("url")
-        val confirmUrl = if (Uri.parse(rawUrl).path.orEmpty().endsWith(".json", ignoreCase = true)) {
-            input.optString("origin").ifBlank { rawUrl }
-        } else rawUrl
+        val confirmUrl = BrowserFastPath.resolveConfirmationUrl(
+            rawUrl = rawUrl,
+            origin = input.optString("origin"),
+            redirect = input.optString("redirect"),
+        )
         result.complete(JSONObject().put("status", status).put("url", confirmUrl)
             .put("headers", JSONObject()).put("bodyBase64", "").put("confirmationRequired", true).toString())
     }
@@ -937,31 +970,6 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
         fun fallback() = fetch(entry, input, domains, result, input.optBoolean("allowConfirmation", true),
             input.optBoolean("allowChallenge", true), requestDeadline = requestDeadline)
         if (!canReadDocument(input) || entry.documentConsumed || entry.documentRequest != input.optString("url") || !entry.ready) {
-            // 若刚刚引导打开的 origin 首页处于 Cloudflare 403/503 挑战页，先短暂等待 6 秒静默通过；
-            // 未通过则直接弹出前台自动收口验证窗，避免在后台盲发 fetch 干等 35 秒超时。
-            if (!canReadDocument(input) && entry.ready && !entry.documentConsumed &&
-                (entry.documentStatus == 403 || entry.documentStatus == 503) &&
-                input.optBoolean("allowChallenge", true)) {
-                val originChallengeUntil = minOf(visibleTime() + 6_000L, until)
-                fun pollOrigin() {
-                    if (closed || result.isDone || entries[entry.key] !== entry) return
-                    val currentStatus = entry.view.url?.let { entry.documentStatuses[documentKey(it)] } ?: entry.documentStatus
-                    if (currentStatus in 200..299 && entry.ready) {
-                        entry.documentConsumed = true
-                        fallback()
-                        return
-                    }
-                    if (visibleTime() >= originChallengeUntil) {
-                        entry.ready = false
-                        entry.documentConsumed = true
-                        requireConfirmation(input, result, currentStatus)
-                        return
-                    }
-                    handler.postDelayed(::pollOrigin, 350L)
-                }
-                pollOrigin()
-                return
-            }
             fallback(); return
         }
         val generation = entry.generation
@@ -1008,9 +1016,10 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
             if (payload == "CONFIRM" || payload == "TURNSTILE") {
                 AndroidSources.observer?.invoke(entry.source, AndroidSources.Event.CHALLENGE)
                 // Only observe the document already loading. Never submit or replay an action here.
+                // 缩短后台静默等待上限，若 3.5 秒内未自动过盾立即弹出前台验证窗，避免用户长久干等。
                 val now = visibleTime()
-                val firstSeen = if (payload == "TURNSTILE" && turnstileSince == 0L) now else turnstileSince
-                val waitLimit = if (payload == "TURNSTILE") minOf(until, firstSeen + 10_000L) else until
+                val firstSeen = if (turnstileSince == 0L) now else turnstileSince
+                val waitLimit = minOf(until, firstSeen + BrowserFastPath.HTML_CHALLENGE_WAIT_MS)
                 if (now < waitLimit) { pending(turnstileAt = firstSeen); return@evaluateJavascript }
                 entry.ready = false
                 entry.documentConsumed = true
@@ -1131,13 +1140,17 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
                 val obj = runCatching { JSONObject(payload) }.getOrNull()
                 if (obj != null && obj.optBoolean("_needsChallenge") && allowChallenge) {
                     AndroidSources.observer?.invoke(entry.source, AndroidSources.Event.CHALLENGE)
+                    val isEmbedded = obj.optBoolean("_embeddedTurnstile")
+                    // API/JSON 请求或内嵌 Turnstile 命中 CF 挑战时直接弹出前台验证窗，避免后台再多等 10-16 秒。
+                    if (BrowserFastPath.shouldImmediatelyConfirmChallenge(canReadDocument(input), isEmbedded)) {
+                        entry.documentConsumed = true
+                        requireConfirmation(input, result, obj.optInt("status", 403))
+                        return@handleResponse
+                    }
                     val rawTarget = input.optString("url")
-                    val target = if (Uri.parse(rawTarget).path.orEmpty().endsWith(".json", ignoreCase = true)) {
-                        input.optString("origin").ifBlank { rawTarget }
-                    } else rawTarget
+                    val target = BrowserFastPath.resolveConfirmationUrl(rawTarget, input.optString("origin"))
                     val targetUri = runCatching { Uri.parse(target) }.getOrNull()
                     val readySel = input.optJSONObject("confirmation")?.optString("readySelector").orEmpty()
-                    val isEmbedded = obj.optBoolean("_embeddedTurnstile")
                     val remaining = requestDeadline - visibleTime() - 2_500L
                     if (targetUri != null && targetUri.scheme.equals("https", true) && allowedHost(targetUri.host.orEmpty(), domains)) {
                         if (remaining < 3_000L) {
@@ -1147,7 +1160,7 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
                             return@handleResponse
                         }
                         val task = PageTask(domains, result, {
-                            val cap = if (isEmbedded) 8_000L else 10_000L
+                            val cap = BrowserFastPath.HTML_CHALLENGE_WAIT_MS
                             val challengeDeadline = minOf(visibleTime() + cap, requestDeadline - 2_500L)
                             var awaitingChallenge = true
                             var stableSince = 0L
@@ -1271,6 +1284,14 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
                         fetch(entry, input, domains, result, allowConfirmation = false, allowChallenge = allowChallenge, requestDeadline = requestDeadline)
                     }
                 } else if (obj != null && obj.has("status")) {
+                    if (obj.optBoolean("confirmationRequired")) {
+                        val resolved = BrowserFastPath.resolveConfirmationUrl(
+                            rawUrl = obj.optString("url").ifBlank { input.optString("url") },
+                            origin = input.optString("origin"),
+                            redirect = input.optString("redirect"),
+                        )
+                        obj.put("url", resolved)
+                    }
                     if ((!allowChallenge && input.optBoolean("allowChallenge", true)) ||
                         (!allowConfirmation && input.optBoolean("allowConfirmation", true)) ||
                         (initialRecovery && obj.optInt("status") in 200..299)) {

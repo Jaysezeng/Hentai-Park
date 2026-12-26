@@ -2245,5 +2245,6 @@
   "浏览器一键授权登录": "One-tap Browser Sign-in",
   "正在完成 LINUX DO 授权登录…": "Completing LINUX DO sign-in…",
   "登录失败，请重试": "Sign-in failed, please retry",
-  "完成安全验证后会自动返回；若页面已正常显示，可点下方按钮继续": "Returns automatically after verification; tap the button below if the page is already loaded"
+  "完成安全验证后会自动返回；若页面已正常显示，可点下方按钮继续": "Returns automatically after verification; tap the button below if the page is already loaded",
+  "验证已通过，正在返回…": "Verification passed, returning…"
 }
