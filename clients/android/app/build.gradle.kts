@@ -10,7 +10,7 @@ plugins {
 }
 
 val repo = rootDir.resolve("../..").canonicalFile
-val customBuild = 11
+val customBuild = 12
 val packageVersion = Regex("""(?m)^version: ([^+\s]+)\+(\d+)""")
     .find(repo.resolve("pubspec.yaml").readText())!!.groupValues
 val generated = layout.buildDirectory.dir("generated/park")

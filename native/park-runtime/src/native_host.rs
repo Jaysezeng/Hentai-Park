@@ -326,7 +326,9 @@ impl NativeHost {
         if args["connectAddress"].is_string()
             || args["bodyBase64"].is_string()
             || (!matches!(method, Method::GET | Method::HEAD)
-                && !(method == Method::POST && args["readOnly"] == true && body.is_some()))
+                && !(method == Method::POST
+                    && ((args["readOnly"] == true && body.is_some())
+                        || call.read_scope.is_none())))
         {
             return Err(Error::Blocked);
         }

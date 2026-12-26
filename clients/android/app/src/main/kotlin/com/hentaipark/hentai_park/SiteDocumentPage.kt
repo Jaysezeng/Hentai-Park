@@ -94,8 +94,10 @@ internal fun WebView.siteSessionCookies(
             val queryHost = runCatching { URI(queryUrl).host }.getOrNull().orEmpty()
             runCatching {
                 CookieManagerCompat.getCookieInfo(manager, queryUrl).map { header ->
-                    // Chromium 会在 host-only 条目中写入无前导点的 Domain。导入时恢复其主机范围。
-                    header.split(';').filterIndexed { index, field ->
+                    // 仅对 __Host- 前缀 Cookie 剥离 Domain 属性（RFC 6265 要求）；
+                    // 普通主域 Cookie（如 x.com 的 auth_token/ct0）保留 Domain，避免子域（如 api.x.com）收不到登录态。
+                    val isHostPrefix = header.substringBefore('=').trim().startsWith("__Host-")
+                    if (!isHostPrefix) header else header.split(';').filterIndexed { index, field ->
                         val hostOnlyDomain = queryHost.isNotEmpty() &&
                             field.substringBefore('=').trim().equals("domain", ignoreCase = true) &&
                             field.substringAfter('=', "").trim().equals(queryHost, ignoreCase = true)
@@ -125,6 +127,7 @@ internal fun WebView.siteSessionCookies(
         }
     }
 
+    val isHttps = address.startsWith("https://", ignoreCase = true)
     return merged.entries.map { (name, value) ->
         when {
             name.startsWith("__Host-") -> "$name=$value; Path=/; Secure"
@@ -134,6 +137,7 @@ internal fun WebView.siteSessionCookies(
             }
             else -> buildString {
                 append("$name=$value; Path=/")
+                if (isHttps) append("; Secure")
                 if (matchedDomain != null) append("; Domain=$matchedDomain")
             }
         }

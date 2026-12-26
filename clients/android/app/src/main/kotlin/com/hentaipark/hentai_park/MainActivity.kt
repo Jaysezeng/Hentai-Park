@@ -790,7 +790,16 @@ class MainActivity : ComponentActivity() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    android.widget.Toast.makeText(this@MainActivity, prefs.tr(sourceMessage(e)), android.widget.Toast.LENGTH_LONG).show()
+                    val nativeDetail = runCatching {
+                        AndroidSources.get(this@MainActivity, prefs.proxy).lastAccountError()
+                    }.getOrDefault("")
+                    val baseMsg = if (e is uniffi.park_ffi.SourceFailure.ConfirmationRequired) {
+                        "请先在 LINUX DO 任意页面完成一次安全验证后再点授权"
+                    } else {
+                        prefs.tr(sourceMessage(e))
+                    }
+                    val fullMsg = if (nativeDetail.isNotBlank()) "$baseMsg ($nativeDetail)" else baseMsg
+                    android.widget.Toast.makeText(this@MainActivity, fullMsg, android.widget.Toast.LENGTH_LONG).show()
                 }
             }
             LaunchedEffect(prefs) {

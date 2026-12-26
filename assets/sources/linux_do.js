@@ -414,7 +414,7 @@
   Park.register({
     key: 'linux_do',
     name: 'LINUX DO',
-    version: '0.0.5',
+    version: '0.0.6',
     minAppVersion: '0.13.6',
     type: 'article',
     category: 'forum',
@@ -472,29 +472,48 @@
               'X-Requested-With': 'XMLHttpRequest',
             },
           });
+          const csrfBody = String(csrfRes.body || '');
+          const csrfCf = String(csrfRes.headers?.['cf-mitigated'] || csrfRes.headers?.['Cf-Mitigated'] || '').toLowerCase() === 'challenge';
+          if (csrfCf || /Just a moment|cf-challenge|_cf_chl_opt|challenges\.cloudflare\.com/i.test(csrfBody)) {
+            throw Park.error('CONFIRM_REQUIRED', '站点需要在浏览器中确认后访问', { url: HOME + '/challenge', status: csrfRes.status });
+          }
           let csrf = '';
           try { csrf = csrfRes.json()?.csrf || ''; } catch (_) {}
           if (!csrf) {
-            throw Park.error('LOGIN_REQUIRED', '未检测到有效登录状态，请使用网页登录或检查 _t Cookie');
+            throw Park.error('LOGIN_REQUIRED', '未检测到有效登录状态，请使用网页登录或检查 _t Cookie (otp_csrf_http_' + csrfRes.status + ')');
           }
-          await this.http.post(HOME + '/session/otp/' + otp, {
+          const otpRes = await this.http.post(HOME + '/session/otp/' + otp, {
             timeout: 25000,
+            body: '',
             headers: {
               'X-CSRF-Token': csrf,
               'X-Requested-With': 'XMLHttpRequest',
+              Accept: 'application/json, text/plain, */*',
             },
           });
+          const otpBody = String(otpRes.body || '');
+          const otpCf = String(otpRes.headers?.['cf-mitigated'] || otpRes.headers?.['Cf-Mitigated'] || '').toLowerCase() === 'challenge';
+          if (otpCf || /Just a moment|cf-challenge|_cf_chl_opt|challenges\.cloudflare\.com/i.test(otpBody)) {
+            throw Park.error('CONFIRM_REQUIRED', '站点需要在浏览器中确认后访问', { url: HOME + '/challenge', status: otpRes.status });
+          }
+          if (otpRes.status >= 400) {
+            throw Park.error('LOGIN_REQUIRED', 'OTP 授权兑换失败，请重新点击浏览器一键授权 (otp_http_' + otpRes.status + ')');
+          }
           if (apiKey) {
             try {
               await this.http.post(HOME + '/user-api-key/revoke', {
                 timeout: 15000,
-                headers: { 'User-Api-Key': apiKey },
+                body: '',
+                headers: {
+                  'User-Api-Key': apiKey,
+                  Accept: 'application/json, */*',
+                },
               });
             } catch (_) {}
           }
           const st = await this.fetchSession();
           if (!st.loggedIn) {
-            throw Park.error('LOGIN_REQUIRED', '未检测到有效登录状态，请使用网页登录或检查 _t Cookie');
+            throw Park.error('LOGIN_REQUIRED', '未检测到有效登录状态，请使用网页登录或检查 _t Cookie (otp_no_session)');
           }
           return { name: st.name };
         }

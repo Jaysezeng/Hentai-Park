@@ -69,14 +69,29 @@ internal object BrowserFastPath {
         return (host == "linux.do" || host.endsWith(".linux.do")) && path.equals("/challenge", ignoreCase = true)
     }
 
-    /** 标准化持久化 WebView Profile 键，使登录页、验证页、后台抓取共享同一站点 Profile。 */
+    private val MULTI_LABEL_TLDS = setOf(
+        "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
+        "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn",
+        "com.tw", "net.tw", "org.tw", "com.hk", "co.kr",
+        "co.uk", "org.uk", "ac.uk", "com.au", "com.br",
+    )
+
+    /** 标准化持久化 WebView Profile 键，归约到主站点注册域，使同站各子域（如 x.com 与 api.x.com）共享同一登录态与 CF 通行证。 */
     fun persistentProfileKey(urlOrHost: String, fallback: String = "default"): String {
         val rawHost = runCatching {
             val uri = URI(urlOrHost)
             uri.host?.takeIf { it.isNotBlank() } ?: urlOrHost
         }.getOrDefault(urlOrHost)
-        val normalized = rawHost.trim().lowercase().removePrefix("www.")
-        return normalized.ifBlank { fallback }
+        val normalized = rawHost.trim().lowercase().trim('.').removePrefix("www.")
+        if (normalized.isBlank()) return fallback
+        val parts = normalized.split('.').filter { it.isNotEmpty() }
+        if (parts.size <= 2) return normalized
+        val lastTwo = "${parts[parts.size - 2]}.${parts[parts.size - 1]}"
+        return if (lastTwo in MULTI_LABEL_TLDS && parts.size >= 3) {
+            parts.takeLast(3).joinToString(".")
+        } else {
+            parts.takeLast(2).joinToString(".")
+        }
     }
 
     /** 从 Cookie 列表（`name=value; ...`）中提取指定 Cookie 值。 */
