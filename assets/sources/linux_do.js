@@ -414,7 +414,7 @@
   Park.register({
     key: 'linux_do',
     name: 'LINUX DO',
-    version: '0.0.6',
+    version: '0.0.7',
     minAppVersion: '0.13.6',
     type: 'article',
     category: 'forum',

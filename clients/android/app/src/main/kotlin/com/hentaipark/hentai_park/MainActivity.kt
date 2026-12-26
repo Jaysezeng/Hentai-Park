@@ -766,40 +766,48 @@ class MainActivity : ComponentActivity() {
                 return@setContent
             }
             val (prefs, store) = state
-            val pendingLinuxDoAuth by LinuxDoOAuth.pending.collectAsState()
-            LaunchedEffect(pendingLinuxDoAuth, prefs) {
-                val cb = pendingLinuxDoAuth ?: return@LaunchedEffect
-                LinuxDoOAuth.consume(cb.id)
-                android.widget.Toast.makeText(
-                    this@MainActivity,
-                    prefs.tr("正在完成 LINUX DO 授权登录…"),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
-                try {
-                    val account = sourceCall(this@MainActivity, prefs.proxy) { s, r ->
-                        s.signIn("linux_do", mapOf("_t" to "otp:${cb.otp}:${cb.apiKey}"), r)
-                            .also { HomeSnapshots.invalidate(this@MainActivity, "linux_do") }
+            LaunchedEffect(prefs.proxy) {
+                LinuxDoOAuth.pending.collect { cb ->
+                    if (cb == null) return@collect
+                    LinuxDoOAuth.consume(cb.id)
+                    LinuxDoOAuth.reportError(null)
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        prefs.tr("正在完成 LINUX DO 授权登录…"),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                    // 等待 Activity 完整回到前台并完成 AndroidSources.attach，避免后台态触发等待/取消。
+                    kotlinx.coroutines.delay(250)
+                    try {
+                        val account = sourceCall(this@MainActivity, prefs.proxy) { s, r ->
+                            s.signIn("linux_do", mapOf("_t" to "otp:${cb.otp}:${cb.apiKey}"), r)
+                                .also { HomeSnapshots.invalidate(this@MainActivity, "linux_do") }
+                        }
+                        if (account.loggedIn) {
+                            LinuxDoOAuth.notifyCompleted()
+                            val msg = if (account.name.isNotBlank()) "${prefs.tr("已登录")} · ${account.name}" else prefs.tr("已登录")
+                            android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_SHORT).show()
+                        } else {
+                            val msg = prefs.tr("登录失败，请重试")
+                            LinuxDoOAuth.reportError(msg)
+                            android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        val nativeDetail = runCatching {
+                            AndroidSources.get(this@MainActivity, prefs.proxy).lastAccountError()
+                        }.getOrDefault("")
+                        val baseMsg = if (e is uniffi.park_ffi.SourceFailure.ConfirmationRequired) {
+                            "请先在 LINUX DO 任意页面完成一次安全验证后再点授权"
+                        } else {
+                            prefs.tr(sourceMessage(e))
+                        }
+                        val errInfo = nativeDetail.ifBlank { e.javaClass.simpleName }
+                        val fullMsg = "$baseMsg [$errInfo]"
+                        LinuxDoOAuth.reportError(fullMsg)
+                        android.widget.Toast.makeText(this@MainActivity, fullMsg, android.widget.Toast.LENGTH_LONG).show()
                     }
-                    if (account.loggedIn) {
-                        LinuxDoOAuth.notifyCompleted()
-                        val msg = if (account.name.isNotBlank()) "${prefs.tr("已登录")} · ${account.name}" else prefs.tr("已登录")
-                        android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_SHORT).show()
-                    } else {
-                        android.widget.Toast.makeText(this@MainActivity, prefs.tr("登录失败，请重试"), android.widget.Toast.LENGTH_LONG).show()
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    val nativeDetail = runCatching {
-                        AndroidSources.get(this@MainActivity, prefs.proxy).lastAccountError()
-                    }.getOrDefault("")
-                    val baseMsg = if (e is uniffi.park_ffi.SourceFailure.ConfirmationRequired) {
-                        "请先在 LINUX DO 任意页面完成一次安全验证后再点授权"
-                    } else {
-                        prefs.tr(sourceMessage(e))
-                    }
-                    val fullMsg = if (nativeDetail.isNotBlank()) "$baseMsg ($nativeDetail)" else baseMsg
-                    android.widget.Toast.makeText(this@MainActivity, fullMsg, android.widget.Toast.LENGTH_LONG).show()
                 }
             }
             LaunchedEffect(prefs) {

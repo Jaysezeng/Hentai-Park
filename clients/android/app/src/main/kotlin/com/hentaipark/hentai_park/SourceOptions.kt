@@ -124,12 +124,18 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
         options.optJSONObject("values")?.optBoolean("managedAccount")==true
     var pendingLogin by rememberSaveable(source) { mutableStateOf(openLogin) }
     val linuxDoOAuthTick by LinuxDoOAuth.completedCount.collectAsState()
+    val linuxDoOAuthError by LinuxDoOAuth.lastError.collectAsState()
     LaunchedEffect(linuxDoOAuthTick) {
         if (linuxDoOAuthTick > 0 && source == "linux_do" && !disabled) {
             perform {
                 refreshAccount()
                 if (state?.loggedIn == true) onSignedIn?.invoke()
             }
+        }
+    }
+    LaunchedEffect(linuxDoOAuthError) {
+        if (source == "linux_do" && !linuxDoOAuthError.isNullOrBlank()) {
+            error = linuxDoOAuthError
         }
     }
     LaunchedEffect(pendingLogin, busy, manifest, managedActive) {

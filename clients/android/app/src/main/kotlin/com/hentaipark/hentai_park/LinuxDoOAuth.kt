@@ -45,6 +45,13 @@ internal object LinuxDoOAuth {
     private val _completedCount = MutableStateFlow(0)
     val completedCount = _completedCount.asStateFlow()
 
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError = _lastError.asStateFlow()
+
+    fun reportError(message: String?) {
+        _lastError.value = message
+    }
+
     fun isAuthRedirect(uri: Uri?): Boolean =
         uri != null && uri.scheme.equals("discourse", ignoreCase = true) && uri.host.equals("auth_redirect", ignoreCase = true)
 

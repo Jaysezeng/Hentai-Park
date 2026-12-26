@@ -130,8 +130,7 @@ pub fn seed(
             .find(|r| r["key"] == key)
             .cloned()
         {
-            if is_custom
-                && existing["origin"].as_str() == Some("builtin")
+            if existing["origin"].as_str() == Some("builtin")
                 && existing["version"].as_str() != Some(version)
             {
                 let bytes = asset(&name).ok_or(Error::IoFailure)?;
@@ -140,7 +139,9 @@ pub fn seed(
                     let mut updated = existing;
                     updated["version"] = json!(version);
                     updated["sha256"] = json!(format!("{:x}", Sha256::digest(bytes)));
-                    updated["custom"] = json!(true);
+                    if is_custom {
+                        updated["custom"] = json!(true);
+                    }
                     replace_record(&mut list, key, Some(&updated), None)?;
                     changed = true;
                 }

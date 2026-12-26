@@ -451,7 +451,7 @@ internal fun SiteDocumentPage(
                     }.getOrDefault("")
                     notice = LoginSessionLogic.loginErrorMessage(e.javaClass.simpleName, sourceMessage(e))
                     noticeDetail = buildString {
-                        append("[$stage] ${e.javaClass.simpleName}")
+                        append("[v${site.optString("version")} $stage] ${e.javaClass.simpleName}")
                         if (nativeDetail.isNotBlank()) append(": ").append(nativeDetail)
                         else e.message?.take(100)?.takeIf { it.isNotBlank() }?.let { append(": ").append(it) }
                     }
@@ -562,21 +562,28 @@ internal fun SiteDocumentPage(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                notice?.let {
-                    Text(
-                        prefs.tr(it),
-                        Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                noticeDetail?.let { detail ->
-                    Text(
-                        detail,
-                        Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                notice?.let { msg ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            Text(
+                                prefs.tr(msg),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            noticeDetail?.let { detail ->
+                                Text(
+                                    detail,
+                                    Modifier.padding(top = 4.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+                    }
                 }
                 if (failure) {
                     Failure("站点加载失败，请重试", prefs::tr) {
