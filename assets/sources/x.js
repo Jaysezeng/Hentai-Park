@@ -108,11 +108,61 @@
     return operation;
   }
 
+  function findMainScript(html, doc){
+    const fromDom=Array.from(doc.querySelectorAll('script[src]')).map(n=>n.getAttribute('src')).filter(s=>{try{const u=new URL(s);return u.protocol==='https:'&&u.hostname==='abs.twimg.com'&&u.pathname.includes('/main.');}catch{return false;}});
+    if(fromDom.length>0)return fromDom.find(s=>!s.includes('legacy'))||fromDom[0];
+    const fromRegex=[...String(html||'').matchAll(/https:\/\/abs\.twimg\.com\/[^"'\s<>]+\/main\.[^"'\s<>]+\.js/gi)].map(m=>m[0]);
+    if(fromRegex.length>0)return fromRegex.find(s=>!s.includes('legacy'))||fromRegex[0];
+    return null;
+  }
+  function extractInitialUser(state, html){
+    try{
+      const users=state?.entities?.users?.entities;
+      const uid=state?.session?.user_id||state?.session?.userId;
+      if(uid&&users&&users[uid]&&users[uid].screen_name){
+        return {rest_id:String(uid),screen_name:String(users[uid].screen_name)};
+      }
+      if(users&&typeof users==='object'){
+        for(const [id,u] of Object.entries(users)){
+          if(u&&u.screen_name&&/^[1-9]\d*$/.test(String(id))){
+            return {rest_id:String(id),screen_name:String(u.screen_name)};
+          }
+        }
+      }
+    }catch(_){}
+    const sn=/"screen_name"\s*:\s*"([A-Za-z0-9_]{1,15})"/.exec(String(html||''))?.[1];
+    const id=/"user_id"\s*:\s*"([1-9]\d{4,24})"/.exec(String(html||''))?.[1];
+    if(sn&&id)return {rest_id:id,screen_name:sn};
+    return null;
+  }
+  async function fetchHomeDocument(source){
+    let r=await source.http.get(HOME+'/home');
+    let stage='native';
+    const looksLoggedOut=res=>!res.ok||/entry-client-logged-out-/.test(String(res.body||''))||
+      (!/abs\.twimg\.com\/x-web\/(?:[\w-]+\/)*entry-client-/.test(String(res.body||''))&&!/abs\.twimg\.com\/[^"'\s<>]+\/main\.[^"'\s<>]+\.js/i.test(String(res.body||'')));
+    if(r.status!==429&&looksLoggedOut(r)){
+      try{
+        // 若原生 TLS（rustls）被 Cloudflare/X 降级为 403 或 logged-out 页，改用浏览器空白同源 fetch 拿原始 HTML（真实 Chrome TLS 指纹，不执行重型 SPA）。
+        const br=await source.http.get(HOME+'/home',{
+          mode:'browser',
+          headers:{Accept:'text/html, */*;q=0.8','X-Requested-With':'fetch'},
+        });
+        if(br&&br.ok&&!looksLoggedOut(br)){
+          r=br;
+          stage='browser';
+        }else if(br&&!r.ok){
+          r=br;
+          stage='browser';
+        }
+      }catch(_){}
+    }
+    return {r,stage};
+  }
   async function prepare(source,refresh){
     if(!refresh&&bootstrap&&Date.now()-bootstrap.time<15*60*1000)return bootstrap;
-    const r=await source.http.get(HOME+'/home');
+    const {r,stage}=await fetchHomeDocument(source);
     if(r.status===429)throw Park.error('BLOCKED','请求过于频繁，请稍后重试');
-    if(!r.ok)throw Park.error('LOGIN_REQUIRED','登录信息无效，请重新登录');
+    if(!r.ok)throw Park.error('LOGIN_REQUIRED','登录信息无效，请重新登录 ('+stage+'_home_http_'+r.status+')');
     const client=webClient(r.body);
     if(client){
       if(bootstrap?.entry===client.entry&&Date.now()-bootstrap.time<15*60*1000){
@@ -124,9 +174,9 @@
       return client;
     }
     const doc=Park.html.parse(r.body);
-    const scripts=Array.from(doc.querySelectorAll('script[src]')).map(n=>n.getAttribute('src')).filter(s=>{try{const u=new URL(s);return u.protocol==='https:'&&u.hostname==='abs.twimg.com'&&u.pathname.includes('/main.');}catch{return false;}});
-    if(scripts.length!==1)throw Park.error('LOGIN_REQUIRED','登录信息无效，请重新登录');
-    const js=await source.http.text(scripts[0],{headers:{Cookie:''}});
+    const mainScript=findMainScript(r.body,doc);
+    if(!mainScript)throw Park.error('LOGIN_REQUIRED','登录信息无效，请重新登录 ('+stage+'_no_main_len_'+String(r.body||'').length+')');
+    const js=await source.http.text(mainScript,{headers:{Cookie:''}});
     const bearer=/["'](AAAAAAAA[A-Za-z0-9%_-]{50,})["']/.exec(js);
     if(!bearer)throw Park.error('PARSE',FAIL);
     const state=initialState(r.body),features={};
@@ -142,9 +192,10 @@
     }
     const suffix=/\}\)\[[a-zA-Z]\]\+"([a-z]*\.js)"/.exec(runtime)?.[1];
     if(suffix)for(const [id,name]of Object.entries(names).sort((a,b)=>(a[1]==='bundle.HomeTimeline'?-1:1)-(b[1]==='bundle.HomeTimeline'?-1:1))){
-      if(hashes[id])chunks.push(new URL(name+'.'+hashes[id]+suffix,new URL('.',scripts[0])).href);
+      if(hashes[id])chunks.push(new URL(name+'.'+hashes[id]+suffix,new URL('.',mainScript)).href);
     }
-    bootstrap={time:Date.now(),js,bearer:decodeURIComponent(bearer[1]),features,chunks};return bootstrap;
+    const initialUser=extractInitialUser(state,r.body);
+    bootstrap={time:Date.now(),js,bearer:decodeURIComponent(bearer[1]),features,chunks,initialUser};return bootstrap;
   }
   function cleanCookieToken(raw,key){
     let s=String(raw||'').trim();
@@ -235,9 +286,12 @@
       : await source.http.get(url,{params:Object.fromEntries(Object.entries(payload).map(([k,v])=>[k,JSON.stringify(v)])),headers});
     if(res.status===404){bootstrap=null;throw Park.error('PARSE',FAIL);}
     if(res.status===429)throw Park.error('BLOCKED','请求过于频繁，请稍后重试');
-    if(res.status===401){source.store.set('account',null);bootstrap=null;throw Park.error('LOGIN_REQUIRED','登录信息无效，请重新登录');}
+    if(res.status===401){source.store.set('account',null);bootstrap=null;throw Park.error('LOGIN_REQUIRED','登录信息无效，请重新登录 ('+name+'_http_401)');}
     let data;try{data=res.json();}catch{throw Park.error('PARSE',FAIL);}
-    if(res.status===401||data.errors?.some(e=>[32,89,239].includes(e.code))){source.store.set('account',null);bootstrap=null;throw Park.error('LOGIN_REQUIRED','登录信息无效，请重新登录');}
+    if(res.status===401||data.errors?.some(e=>[32,89,239].includes(e.code))){
+      const codes=(data.errors||[]).map(e=>e.code).filter(Boolean).join(',');
+      source.store.set('account',null);bootstrap=null;throw Park.error('LOGIN_REQUIRED','登录信息无效，请重新登录 ('+name+'_err_'+codes+')');
+    }
     if(res.status===429||data.errors?.some(e=>e.code===88))throw Park.error('BLOCKED','请求过于频繁，请稍后重试');
     if(!res.ok||!data.data||data.errors?.length)throw Park.error('BLOCKED','访问受限，请在原站检查权限或手动关注、加入');
     if(b.entry&&name==='UserByScreenName'&&data.data.user_result_by_screen_name){
@@ -260,30 +314,21 @@
       }
     }catch(error){
       if(error?.code==='LOGIN_REQUIRED')throw error;
-      // GraphQL Viewer 操作名若随 X 前端更新漂移，回退到稳定的 v1.1 account/settings 接口验证登录态。
-      try{
-        const b=bootstrap||await prepare(source,true);
-        const ct0=await ensureCsrfToken(source);
-        const res=await source.http.get('https://api.x.com/1.1/account/settings.json',{
-          headers:{Authorization:'Bearer '+b.bearer,'X-CSRF-Token':ct0,'X-Twitter-Auth-Type':'OAuth2Session','X-Twitter-Active-User':'yes',Referer:HOME+'/'}
-        });
-        if(res.status===401)throw Park.error('LOGIN_REQUIRED','登录信息无效，请重新登录');
-        if(res.ok){
-          const settings=res.json();
-          if(settings?.screen_name)return {rest_id:'0',screen_name:settings.screen_name};
-        }
-      }catch(fallbackErr){
-        if(fallbackErr?.code==='LOGIN_REQUIRED')throw fallbackErr;
+      if(bootstrap?.initialUser?.screen_name){
+        return bootstrap.initialUser;
       }
       if(bootstrap?.entry&&bootstrap.screenName){
         return {rest_id:'0',screen_name:bootstrap.screenName};
       }
       throw error;
     }
+    if(bootstrap?.initialUser?.screen_name){
+      return bootstrap.initialUser;
+    }
     if(bootstrap?.entry&&bootstrap.screenName){
       return {rest_id:'0',screen_name:bootstrap.screenName};
     }
-    throw Park.error('LOGIN_REQUIRED','登录信息无效，请重新登录');
+    throw Park.error('LOGIN_REQUIRED','登录信息无效，请重新登录 (viewer_no_user)');
   }
   async function accountStatus(source){
     const cookies=await source.cookies.get(HOME+'/');
@@ -517,7 +562,7 @@
     const page=workPage(timeline,{cursor});
     return {items:page.items,cursor:page.cursor,hasNext:page.hasNext};
   }
-  Park.register({i18n:{"zh-Hant":{"推特（X）":"推特（X）","匿名访问受限，请登录后重试":"匿名存取受限，請登入後重試","可先订阅；匿名访问可能受限。需要关注时请到原站手动操作。":"可先訂閱；匿名存取可能受限。需要追蹤時請至原站手動操作。","媒体类型":"媒體類型","媒体类型无效":"媒體類型無效","搜索排序无效":"搜尋排序無效","未知推荐列表":"未知推薦列表","登录 X":"登入 X","登录信息无效，请重新登录":"登入資訊無效，請重新登入","访问受限，请在原站检查权限或手动关注、加入":"存取受限，請在原站檢查權限或手動追蹤、加入","请使用 auth_token 和 ct0；敏感内容需在原站开启显示权限":"請使用 auth_token 與 ct0；敏感內容需至原站開啟顯示權限","请先登录 X 后使用推荐和搜索":"請先登入 X 後使用推薦和搜尋","请按顺序加载推荐":"請按順序載入推薦","请按顺序加载搜索":"請按順序載入搜尋","请求过于频繁，请稍后重试":"請求過於頻繁，請稍後重試","公开用户订阅与匿名搜索；登录后可浏览推荐":"公開使用者訂閱與匿名搜尋；登入後可瀏覽推薦","登录后搜索帖子、用户或话题":"登入後搜尋貼文、使用者或話題","登录后可粘贴社群链接浏览帖子；短视频模式只播放当前社群的视频。":"登入後可貼上社群連結瀏覽貼文；短影片模式只播放目前社群的影片。"},"ja":{"推特（X）":"X / Twitter","匿名访问受限，请登录后重试":"匿名アクセスが制限されています。ログインしてからお試しください","可先订阅；匿名访问可能受限。需要关注时请到原站手动操作。":"先に購読できます。匿名アクセスは制限される場合があります。必要に応じてサイトで手動フォローしてください。","媒体类型":"メディアの種類","媒体类型无效":"メディアの種類が無効です","搜索排序无效":"検索の並び順が無効です","未知推荐列表":"不明なおすすめリストです","登录 X":"Xにログイン","登录信息无效，请重新登录":"ログイン情報が無効です。もう一度ログインしてください","访问受限，请在原站检查权限或手动关注、加入":"アクセスが制限されています。元のサイトで権限を確認するか、フォローや参加を手動で行ってください","请使用 auth_token 和 ct0；敏感内容需在原站开启显示权限":"auth_tokenとct0を使用してください。センシティブな内容の表示はサイトで有効にしてください","请先登录 X 后使用推荐和搜索":"おすすめと検索を使うには X にログインしてください","请按顺序加载推荐":"おすすめは順番に読み込んでください","请按顺序加载搜索":"検索結果は順番に読み込んでください","请求过于频繁，请稍后重试":"リクエストが多すぎます。しばらくしてからお試しください","公开用户订阅与匿名搜索；登录后可浏览推荐":"公開ユーザーの購読と匿名検索。ログイン後におすすめを閲覧できます","登录后搜索帖子、用户或话题":"ログインして投稿、ユーザー、トピックを検索","登录后可粘贴社群链接浏览帖子；短视频模式只播放当前社群的视频。":"ログイン後にコミュニティのリンクを貼り付けて投稿を閲覧できます。ショート動画モードはそのコミュニティの動画のみ再生します。"},"ko":{"推特（X）":"X / 트위터","匿名访问受限，请登录后重试":"익명 접근이 제한되었습니다. 로그인 후 다시 시도하세요","可先订阅；匿名访问可能受限。需要关注时请到原站手动操作。":"먼저 구독할 수 있습니다. 익명 접근은 제한될 수 있으며, 필요시 사이트에서 직접 팔로우하세요.","媒体类型":"미디어 유형","媒体类型无效":"미디어 형식이 잘못되었습니다","搜索排序无效":"검색 정렬이 잘못되었습니다","未知推荐列表":"알 수 없는 추천 목록입니다","登录 X":"X에 로그인","登录信息无效，请重新登录":"로그인 정보가 잘못되었습니다. 다시 로그인하세요","访问受限，请在原站检查权限或手动关注、加入":"접근이 제한되었습니다. 원래 사이트에서 권한을 확인하거나 직접 팔로우·가입하세요","请使用 auth_token 和 ct0；敏感内容需在原站开启显示权限":"auth_token과 ct0를 사용하세요. 민감한 콘텐츠 표시는 원본 사이트에서 활성화하세요","请先登录 X 后使用推荐和搜索":"추천과 검색을 쓰려면 X에 로그인하세요","请按顺序加载推荐":"추천은 순서대로 불러와 주세요","请按顺序加载搜索":"검색 결과는 순서대로 불러와 주세요","请求过于频繁，请稍后重试":"요청이 너무 많습니다. 잠시 후 다시 시도하세요","公开用户订阅与匿名搜索；登录后可浏览推荐":"공개 사용자 구독과 익명 검색. 로그인하면 추천을 볼 수 있습니다","登录后搜索帖子、用户或话题":"로그인 후 게시물, 사용자 또는 주제 검색","登录后可粘贴社群链接浏览帖子；短视频模式只播放当前社群的视频。":"로그인 후 커뮤니티 링크를 붙여 넣어 게시물을 볼 수 있습니다. 숏폼 모드는 현재 커뮤니티의 동영상만 재생합니다."},"en":{"推特（X）":"X / Twitter","匿名访问受限，请登录后重试":"Anonymous access is limited. Sign in and try again.","可先订阅；匿名访问可能受限。需要关注时请到原站手动操作。":"Subscribe first; anonymous access may be restricted. Follow manually on the site when needed.","媒体类型":"Media type","媒体类型无效":"Invalid media type","搜索排序无效":"Invalid search order","未知推荐列表":"Unknown recommendation list","登录 X":"Sign in to X","登录信息无效，请重新登录":"Your login is invalid. Sign in again.","访问受限，请在原站检查权限或手动关注、加入":"Access is restricted. Check permissions on the original site, or follow or join there.","请使用 auth_token 和 ct0；敏感内容需在原站开启显示权限":"Use auth_token and ct0; enable sensitive content on the site","请先登录 X 后使用推荐和搜索":"Sign in to X to use recommendations and search","请按顺序加载推荐":"Load recommendations in order","请按顺序加载搜索":"Load search results in order","请求过于频繁，请稍后重试":"Too many requests. Try again later.","公开用户订阅与匿名搜索；登录后可浏览推荐":"Public user subscriptions and anonymous search; sign in for recommendations","登录后搜索帖子、用户或话题":"Sign in to search posts, users or topics","登录后可粘贴社群链接浏览帖子；短视频模式只播放当前社群的视频。":"Sign in and paste a community link to browse posts. Short video mode plays videos from that community only."},"es":{"推特（X）":"X / Twitter","匿名访问受限，请登录后重试":"El acceso anónimo está limitado. Inicia sesión e inténtalo de nuevo.","可先订阅；匿名访问可能受限。需要关注时请到原站手动操作。":"Puedes suscribirte primero; el acceso anónimo puede estar restringido. Sigue al usuario manualmente si es necesario.","媒体类型":"Tipo de contenido","媒体类型无效":"Tipo de contenido no válido","搜索排序无效":"Orden de búsqueda no válido","未知推荐列表":"Lista de recomendaciones desconocida","登录 X":"Iniciar sesión en X","登录信息无效，请重新登录":"Tu sesión no es válida. Vuelve a iniciar sesión.","访问受限，请在原站检查权限或手动关注、加入":"Acceso restringido. Revisa los permisos en el sitio original o sigue o únete allí.","请使用 auth_token 和 ct0；敏感内容需在原站开启显示权限":"Usa auth_token y ct0; activa el contenido sensible en el sitio","请先登录 X 后使用推荐和搜索":"Inicia sesión en X para usar recomendaciones y búsqueda","请按顺序加载推荐":"Carga las recomendaciones en orden","请按顺序加载搜索":"Carga los resultados en orden","请求过于频繁，请稍后重试":"Demasiadas solicitudes. Inténtalo más tarde.","公开用户订阅与匿名搜索；登录后可浏览推荐":"Suscripciones públicas y búsqueda anónima; inicia sesión para recomendaciones","登录后搜索帖子、用户或话题":"Inicia sesión para buscar publicaciones, usuarios o temas","登录后可粘贴社群链接浏览帖子；短视频模式只播放当前社群的视频。":"Inicia sesión y pega un enlace de comunidad para ver publicaciones. El modo de vídeos cortos solo reproduce vídeos de esa comunidad."},"ru":{"推特（X）":"X / Твиттер","匿名访问受限，请登录后重试":"Анонимный доступ ограничен. Войдите и повторите попытку.","可先订阅；匿名访问可能受限。需要关注时请到原站手动操作。":"Можно подписаться заранее; анонимный доступ может быть ограничен. При необходимости подпишитесь на сайте вручную.","媒体类型":"Тип медиа","媒体类型无效":"Недопустимый тип медиа","搜索排序无效":"Недопустимый порядок поиска","未知推荐列表":"Неизвестный список рекомендаций","登录 X":"Войти в X","登录信息无效，请重新登录":"Данные входа недействительны. Войдите снова.","访问受限，请在原站检查权限或手动关注、加入":"Доступ ограничен. Проверьте права на исходном сайте или подпишитесь/вступите там вручную.","请使用 auth_token 和 ct0；敏感内容需在原站开启显示权限":"Используйте auth_token и ct0; включите показ чувствительного контента на сайте","请先登录 X 后使用推荐和搜索":"Войдите в X, чтобы пользоваться рекомендациями и поиском","请按顺序加载推荐":"Загружайте рекомендации по порядку","请按顺序加载搜索":"Загружайте результаты поиска по порядку","请求过于频繁，请稍后重试":"Слишком много запросов. Повторите позже.","公开用户订阅与匿名搜索；登录后可浏览推荐":"Открытые подписки и анонимный поиск; рекомендации доступны после входа","登录后搜索帖子、用户或话题":"Войдите для поиска публикаций, пользователей и тем","登录后可粘贴社群链接浏览帖子；短视频模式只播放当前社群的视频。":"Войдите и вставьте ссылку на сообщество для просмотра публикаций. Режим коротких видео воспроизводит видео только из этого сообщества."},"ar":{"推特（X）":"إكس / تويتر","匿名访问受限，请登录后重试":"الوصول المجهول محدود. سجّل الدخول وحاول مجددًا.","可先订阅；匿名访问可能受限。需要关注时请到原站手动操作。":"يمكن الاشتراك أولاً؛ قد يكون الوصول المجهول مقيداً. تابع يدوياً على الموقع عند الحاجة.","媒体类型":"نوع الوسائط","媒体类型无效":"نوع وسائط غير صالح","搜索排序无效":"ترتيب بحث غير صالح","未知推荐列表":"قائمة توصيات غير معروفة","登录 X":"تسجيل الدخول إلى X","登录信息无效，请重新登录":"بيانات تسجيل الدخول غير صالحة. سجّل الدخول مجددًا.","访问受限，请在原站检查权限或手动关注、加入":"الوصول مقيّد. تحقق من الأذونات في الموقع الأصلي أو تابع أو انضم يدويًا.","请使用 auth_token 和 ct0；敏感内容需在原站开启显示权限":"استخدم auth_token وct0؛ فعّل عرض المحتوى الحساس على الموقع","请先登录 X 后使用推荐和搜索":"سجّل الدخول إلى X لاستخدام التوصيات والبحث","请按顺序加载推荐":"حمّل التوصيات بالترتيب","请按顺序加载搜索":"حمّل نتائج البحث بالترتيب","请求过于频繁，请稍后重试":"طلبات كثيرة جدًا. حاول لاحقًا.","公开用户订阅与匿名搜索；登录后可浏览推荐":"اشتراكات عامة وبحث مجهول؛ سجّل الدخول للتوصيات","登录后搜索帖子、用户或话题":"سجّل الدخول للبحث عن المنشورات أو المستخدمين أو المواضيع","登录后可粘贴社群链接浏览帖子；短视频模式只播放当前社群的视频。":"سجّل الدخول والصق رابط المجتمع لتصفح المنشورات. يعرض وضع الفيديوهات القصيرة فيديوهات المجتمع الحالي فقط."}},key:'x',name:'推特（X）',version: '0.0.29', minAppVersion: '0.13.6',postShortVideos:true,type:'video',category:'other',homepage:HOME,domains:['x.com','twitter.com','abs.twimg.com','pbs.twimg.com','video.twimg.com','api.fxtwitter.com'],network:{vpnHint:true},media:{mode:'native',scope:'session',origin:HOME},description:'登录后浏览推荐、关注博主与查看已关注列表',idExample:'NASA',
+  Park.register({i18n:{"zh-Hant":{"推特（X）":"推特（X）","匿名访问受限，请登录后重试":"匿名存取受限，請登入後重試","可先订阅；匿名访问可能受限。需要关注时请到原站手动操作。":"可先訂閱；匿名存取可能受限。需要追蹤時請至原站手動操作。","媒体类型":"媒體類型","媒体类型无效":"媒體類型無效","搜索排序无效":"搜尋排序無效","未知推荐列表":"未知推薦列表","登录 X":"登入 X","登录信息无效，请重新登录":"登入資訊無效，請重新登入","访问受限，请在原站检查权限或手动关注、加入":"存取受限，請在原站檢查權限或手動追蹤、加入","请使用 auth_token 和 ct0；敏感内容需在原站开启显示权限":"請使用 auth_token 與 ct0；敏感內容需至原站開啟顯示權限","请先登录 X 后使用推荐和搜索":"請先登入 X 後使用推薦和搜尋","请按顺序加载推荐":"請按順序載入推薦","请按顺序加载搜索":"請按順序載入搜尋","请求过于频繁，请稍后重试":"請求過於頻繁，請稍後重試","公开用户订阅与匿名搜索；登录后可浏览推荐":"公開使用者訂閱與匿名搜尋；登入後可瀏覽推薦","登录后搜索帖子、用户或话题":"登入後搜尋貼文、使用者或話題","登录后可粘贴社群链接浏览帖子；短视频模式只播放当前社群的视频。":"登入後可貼上社群連結瀏覽貼文；短影片模式只播放目前社群的影片。"},"ja":{"推特（X）":"X / Twitter","匿名访问受限，请登录后重试":"匿名アクセスが制限されています。ログインしてからお試しください","可先订阅；匿名访问可能受限。需要关注时请到原站手动操作。":"先に購読できます。匿名アクセスは制限される場合があります。必要に応じてサイトで手動フォローしてください。","媒体类型":"メディアの種類","媒体类型无效":"メディアの種類が無効です","搜索排序无效":"検索の並び順が無効です","未知推荐列表":"不明なおすすめリストです","登录 X":"Xにログイン","登录信息无效，请重新登录":"ログイン情報が無効です。もう一度ログインしてください","访问受限，请在原站检查权限或手动关注、加入":"アクセスが制限されています。元のサイトで権限を確認するか、フォローや参加を手動で行ってください","请使用 auth_token 和 ct0；敏感内容需在原站开启显示权限":"auth_tokenとct0を使用してください。センシティブな内容の表示はサイトで有効にしてください","请先登录 X 后使用推荐和搜索":"おすすめと検索を使うには X にログインしてください","请按顺序加载推荐":"おすすめは順番に読み込んでください","请按顺序加载搜索":"検索結果は順番に読み込んでください","请求过于频繁，请稍后重试":"リクエストが多すぎます。しばらくしてからお試しください","公开用户订阅与匿名搜索；登录后可浏览推荐":"公開ユーザーの購読と匿名検索。ログイン後におすすめを閲覧できます","登录后搜索帖子、用户或话题":"ログインして投稿、ユーザー、トピックを検索","登录后可粘贴社群链接浏览帖子；短视频模式只播放当前社群的视频。":"ログイン後にコミュニティのリンクを貼り付けて投稿を閲覧できます。ショート動画モードはそのコミュニティの動画のみ再生します。"},"ko":{"推特（X）":"X / 트위터","匿名访问受限，请登录后重试":"익명 접근이 제한되었습니다. 로그인 후 다시 시도하세요","可先订阅；匿名访问可能受限。需要关注时请到原站手动操作。":"먼저 구독할 수 있습니다. 익명 접근은 제한될 수 있으며, 필요시 사이트에서 직접 팔로우하세요.","媒体类型":"미디어 유형","媒体类型无效":"미디어 형식이 잘못되었습니다","搜索排序无效":"검색 정렬이 잘못되었습니다","未知推荐列表":"알 수 없는 추천 목록입니다","登录 X":"X에 로그인","登录信息无效，请重新登录":"로그인 정보가 잘못되었습니다. 다시 로그인하세요","访问受限，请在原站检查权限或手动关注、加入":"접근이 제한되었습니다. 원래 사이트에서 권한을 확인하거나 직접 팔로우·가입하세요","请使用 auth_token 和 ct0；敏感内容需在原站开启显示权限":"auth_token과 ct0를 사용하세요. 민감한 콘텐츠 표시는 원본 사이트에서 활성화하세요","请先登录 X 后使用推荐和搜索":"추천과 검색을 쓰려면 X에 로그인하세요","请按顺序加载推荐":"추천은 순서대로 불러와 주세요","请按顺序加载搜索":"검색 결과는 순서대로 불러와 주세요","请求过于频繁，请稍后重试":"요청이 너무 많습니다. 잠시 후 다시 시도하세요","公开用户订阅与匿名搜索；登录后可浏览推荐":"공개 사용자 구독과 익명 검색. 로그인하면 추천을 볼 수 있습니다","登录后搜索帖子、用户或话题":"로그인 후 게시물, 사용자 또는 주제 검색","登录后可粘贴社群链接浏览帖子；短视频模式只播放当前社群的视频。":"로그인 후 커뮤니티 링크를 붙여 넣어 게시물을 볼 수 있습니다. 숏폼 모드는 현재 커뮤니티의 동영상만 재생합니다."},"en":{"推特（X）":"X / Twitter","匿名访问受限，请登录后重试":"Anonymous access is limited. Sign in and try again.","可先订阅；匿名访问可能受限。需要关注时请到原站手动操作。":"Subscribe first; anonymous access may be restricted. Follow manually on the site when needed.","媒体类型":"Media type","媒体类型无效":"Invalid media type","搜索排序无效":"Invalid search order","未知推荐列表":"Unknown recommendation list","登录 X":"Sign in to X","登录信息无效，请重新登录":"Your login is invalid. Sign in again.","访问受限，请在原站检查权限或手动关注、加入":"Access is restricted. Check permissions on the original site, or follow or join there.","请使用 auth_token 和 ct0；敏感内容需在原站开启显示权限":"Use auth_token and ct0; enable sensitive content on the site","请先登录 X 后使用推荐和搜索":"Sign in to X to use recommendations and search","请按顺序加载推荐":"Load recommendations in order","请按顺序加载搜索":"Load search results in order","请求过于频繁，请稍后重试":"Too many requests. Try again later.","公开用户订阅与匿名搜索；登录后可浏览推荐":"Public user subscriptions and anonymous search; sign in for recommendations","登录后搜索帖子、用户或话题":"Sign in to search posts, users or topics","登录后可粘贴社群链接浏览帖子；短视频模式只播放当前社群的视频。":"Sign in and paste a community link to browse posts. Short video mode plays videos from that community only."},"es":{"推特（X）":"X / Twitter","匿名访问受限，请登录后重试":"El acceso anónimo está limitado. Inicia sesión e inténtalo de nuevo.","可先订阅；匿名访问可能受限。需要关注时请到原站手动操作。":"Puedes suscribirte primero; el acceso anónimo puede estar restringido. Sigue al usuario manualmente si es necesario.","媒体类型":"Tipo de contenido","媒体类型无效":"Tipo de contenido no válido","搜索排序无效":"Orden de búsqueda no válido","未知推荐列表":"Lista de recomendaciones desconocida","登录 X":"Iniciar sesión en X","登录信息无效，请重新登录":"Tu sesión no es válida. Vuelve a iniciar sesión.","访问受限，请在原站检查权限或手动关注、加入":"Acceso restringido. Revisa los permisos en el sitio original o sigue o únete allí.","请使用 auth_token 和 ct0；敏感内容需在原站开启显示权限":"Usa auth_token y ct0; activa el contenido sensible en el sitio","请先登录 X 后使用推荐和搜索":"Inicia sesión en X para usar recomendaciones y búsqueda","请按顺序加载推荐":"Carga las recomendaciones en orden","请按顺序加载搜索":"Carga los resultados en orden","请求过于频繁，请稍后重试":"Demasiadas solicitudes. Inténtalo más tarde.","公开用户订阅与匿名搜索；登录后可浏览推荐":"Suscripciones públicas y búsqueda anónima; inicia sesión para recomendaciones","登录后搜索帖子、用户或话题":"Inicia sesión para buscar publicaciones, usuarios o temas","登录后可粘贴社群链接浏览帖子；短视频模式只播放当前社群的视频。":"Inicia sesión y pega un enlace de comunidad para ver publicaciones. El modo de vídeos cortos solo reproduce vídeos de esa comunidad."},"ru":{"推特（X）":"X / Твиттер","匿名访问受限，请登录后重试":"Анонимный доступ ограничен. Войдите и повторите попытку.","可先订阅；匿名访问可能受限。需要关注时请到原站手动操作。":"Можно подписаться заранее; анонимный доступ может быть ограничен. При необходимости подпишитесь на сайте вручную.","媒体类型":"Тип медиа","媒体类型无效":"Недопустимый тип медиа","搜索排序无效":"Недопустимый порядок поиска","未知推荐列表":"Неизвестный список рекомендаций","登录 X":"Войти в X","登录信息无效，请重新登录":"Данные входа недействительны. Войдите снова.","访问受限，请在原站检查权限或手动关注、加入":"Доступ ограничен. Проверьте права на исходном сайте или подпишитесь/вступите там вручную.","请使用 auth_token 和 ct0；敏感内容需在原站开启显示权限":"Используйте auth_token и ct0; включите показ чувствительного контента на сайте","请先登录 X 后使用推荐和搜索":"Войдите в X, чтобы пользоваться рекомендациями и поиском","请按顺序加载推荐":"Загружайте рекомендации по порядку","请按顺序加载搜索":"Загружайте результаты поиска по порядку","请求过于频繁，请稍后重试":"Слишком много запросов. Повторите позже.","公开用户订阅与匿名搜索；登录后可浏览推荐":"Открытые подписки и анонимный поиск; рекомендации доступны после входа","登录后搜索帖子、用户或话题":"Войдите для поиска публикаций, пользователей и тем","登录后可粘贴社群链接浏览帖子；短视频模式只播放当前社群的视频。":"Войдите и вставьте ссылку на сообщество для просмотра публикаций. Режим коротких видео воспроизводит видео только из этого сообщества."},"ar":{"推特（X）":"إكس / تويتر","匿名访问受限，请登录后重试":"الوصول المجهول محدود. سجّل الدخول وحاول مجددًا.","可先订阅；匿名访问可能受限。需要关注时请到原站手动操作。":"يمكن الاشتراك أولاً؛ قد يكون الوصول المجهول مقيداً. تابع يدوياً على الموقع عند الحاجة.","媒体类型":"نوع الوسائط","媒体类型无效":"نوع وسائط غير صالح","搜索排序无效":"ترتيب بحث غير صالح","未知推荐列表":"قائمة توصيات غير معروفة","登录 X":"تسجيل الدخول إلى X","登录信息无效，请重新登录":"بيانات تسجيل الدخول غير صالحة. سجّل الدخول مجددًا.","访问受限，请在原站检查权限或手动关注、加入":"الوصول مقيّد. تحقق من الأذونات في الموقع الأصلي أو تابع أو انضم يدويًا.","请使用 auth_token 和 ct0；敏感内容需在原站开启显示权限":"استخدم auth_token وct0؛ فعّل عرض المحتوى الحساس على الموقع","请先登录 X 后使用推荐和搜索":"سجّل الدخول إلى X لاستخدام التوصيات والبحث","请按顺序加载推荐":"حمّل التوصيات بالترتيب","请按顺序加载搜索":"حمّل نتائج البحث بالترتيب","请求过于频繁，请稍后重试":"طلبات كثيرة جدًا. حاول لاحقًا.","公开用户订阅与匿名搜索；登录后可浏览推荐":"اشتراكات عامة وبحث مجهول؛ سجّل الدخول للتوصيات","登录后搜索帖子、用户或话题":"سجّل الدخول للبحث عن المنشورات أو المستخدمين أو المواضيع","登录后可粘贴社群链接浏览帖子；短视频模式只播放当前社群的视频。":"سجّل الدخول والصق رابط المجتمع لتصفح المنشورات. يعرض وضع الفيديوهات القصيرة فيديوهات المجتمع الحالي فقط."}},key:'x',name:'推特（X）',version: '0.0.30', minAppVersion: '0.13.6',postShortVideos:true,type:'video',category:'other',homepage:HOME,domains:['x.com','twitter.com','abs.twimg.com','pbs.twimg.com','video.twimg.com','api.fxtwitter.com'],network:{vpnHint:true},media:{mode:'native',scope:'session',origin:HOME},description:'登录后浏览推荐、关注博主与查看已关注列表',idExample:'NASA',
     linkPatterns:['(?:x|twitter)\\.com/(?:[A-Za-z0-9_]+/status|i/(?:web/)?status)/(\\d+)(?:[/?#]|$)'],
     idPattern:'^([1-9]\\d{14,24})$',
     defaultFeed:'recommend',feeds:[{key:'recommend',label:'推荐',options:[mediaFilter]},{key:'photos',label:'图集'},{key:'videos',label:'视频集'}],
@@ -575,7 +620,9 @@
     account:{type:'cookies',title:'登录 X',hint:'只需粘贴 auth_token 即可（ct0 可留空自动获取）；敏感内容需在原站开启显示权限',loginUrl:HOME+'/i/flow/login',loginDomains:['x.com','twitter.com','accounts.google.com','appleid.apple.com','account.apple.com','oauth.twitter.com'],cookieUrl:HOME+'/',requiredCookies:['auth_token'],fields:[{key:'auth_token',label:'auth_token',secret:true},{key:'ct0',label:'ct0（可选，留空自动获取）',secret:true,optional:true}],
       async login(values){
         const parsed=parseXCookieInputs(values);
-        if(!parsed.auth_token)throw Park.error('LOGIN_REQUIRED','登录信息无效，请重新登录');
+        if(!parsed.auth_token)throw Park.error('LOGIN_REQUIRED','登录信息无效，请重新登录 (empty_auth_token)');
+        // 先清空旧会话残留（避免历史 HostOnly auth_token / 旧 ct0 / 旧 twid 冲突导致登录被拒）。
+        await this.cookies.clear(HOME+'/');
         const toSet={auth_token:parsed.auth_token};
         if(parsed.ct0)toSet.ct0=parsed.ct0;
         await this.cookies.set(HOME+'/',toSet);
@@ -583,7 +630,7 @@
         this.store.set('account',null);
         try{
           const status=await accountStatus(this);
-          if(!status.loggedIn)throw Park.error('LOGIN_REQUIRED','登录信息无效，请重新登录');
+          if(!status.loggedIn)throw Park.error('LOGIN_REQUIRED','登录信息无效，请重新登录 (status_logged_out)');
           return {name:status.name};
         }catch(error){
           bootstrap=null;

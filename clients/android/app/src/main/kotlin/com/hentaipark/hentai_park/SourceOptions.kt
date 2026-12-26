@@ -299,6 +299,7 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
                     }
                     state = result
                     if (result.loggedIn) {
+                        PersistentLoginWebViews.discard(source)
                         input.clear()
                         signing = false
                         onSignedIn?.invoke()
@@ -308,8 +309,15 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    val nativeDetail = runCatching {
+                        AndroidSources.get(context, prefs.proxy).lastAccountError()
+                    }.getOrDefault("")
                     warning = LoginSessionLogic.loginErrorMessage(e.javaClass.simpleName, sourceMessage(e))
-                    warningDetail = "[${e.javaClass.simpleName}]${e.message?.take(100)?.let { " $it" }.orEmpty()}"
+                    warningDetail = buildString {
+                        append("[${e.javaClass.simpleName}]")
+                        if (nativeDetail.isNotBlank()) append(" ").append(nativeDetail)
+                        else e.message?.take(100)?.takeIf { it.isNotBlank() }?.let { append(" ").append(it) }
+                    }
                 } finally {
                     submitting = false
                 }

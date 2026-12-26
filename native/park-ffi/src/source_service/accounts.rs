@@ -66,6 +66,25 @@ impl SiteDocumentSession {
             .map_err(|_| SourceFailure::Unavailable)
     }
 }
+impl SourceService {
+    fn record_account_raw(&self, raw: &Value) {
+        if let Ok(mut guard) = self.last_account_error.lock() {
+            if raw["ok"] == false {
+                let code = raw["error"]["code"].as_str().unwrap_or("ERROR");
+                let msg = raw["error"]["message"].as_str().unwrap_or("");
+                let detail = if msg.is_empty() {
+                    code.to_owned()
+                } else {
+                    format!("{code}: {msg}")
+                };
+                *guard = detail.chars().take(240).collect();
+            } else {
+                guard.clear();
+            }
+        }
+    }
+}
+
 #[uniffi::export]
 impl SourceService {
     pub fn site_document(
@@ -135,10 +154,18 @@ impl SourceService {
             .to_string())
     }
 
+    pub fn last_account_error(&self) -> String {
+        self.last_account_error
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
+    }
+
     pub fn site_account(&self, source: String, request: Arc<Request>) -> Result<SiteAccount> {
         let (_, raw) =
             self.catalog
                 .invoke(&source, "account.status", &[], plugins::budget(&request))?;
+        self.record_account_raw(&raw);
         let status = downloads::checked(raw)?;
         let logged_in = status["loggedIn"]
             .as_bool()
@@ -191,13 +218,22 @@ impl SourceService {
         {
             return Err(SourceFailure::Unsupported);
         }
+        if let Ok(mut guard) = self.last_account_error.lock() {
+            guard.clear();
+        }
         let (_, raw) = self
             .catalog
             .invoke(&source, "account.login", &[json!(values)], call)?;
+        self.record_account_raw(&raw);
         let result = downloads::checked(raw)?;
         if manifest["capabilities"]["status"] == true {
             let status = self.site_account(source, request)?;
             if !status.logged_in {
+                if let Ok(mut guard) = self.last_account_error.lock() {
+                    if guard.is_empty() {
+                        *guard = "status_returned_logged_out".into();
+                    }
+                }
                 return Err(SourceFailure::LoginRequired);
             }
             return Ok(status);

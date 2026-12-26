@@ -198,6 +198,7 @@ pub struct SourceService {
     catalog: Arc<SourceCatalog>,
     routes: Arc<RouteHost>,
     translations: std::sync::Mutex<translation::TranslationState>,
+    last_account_error: std::sync::Mutex<String>,
 }
 
 #[uniffi::export(callback_interface)]
@@ -607,6 +608,7 @@ fn open_source_service(
         catalog: Arc::new(catalog),
         routes,
         translations: Default::default(),
+        last_account_error: Default::default(),
     }))
 }
 

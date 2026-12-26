@@ -497,9 +497,20 @@ impl Session {
             {
                 return Err(Error::Blocked);
             }
+            // 移除同主域或 HostOnly 的同名旧 Cookie，避免同时发送重复 Cookie 触发站点 401/403。
+            let stale: Vec<(String, String)> = next
+                .matches(url)
+                .into_iter()
+                .filter(|c| c.name() == name)
+                .map(|c| (String::from(&c.domain), c.path.as_ref().to_owned()))
+                .collect();
+            for (old_domain, old_path) in stale {
+                next.remove(&old_domain, &old_path, name);
+            }
             let raw = cookie::Cookie::build((name.clone(), value.clone()))
                 .domain(host.to_owned())
                 .path("/")
+                .secure(url.scheme() == "https")
                 .expires(
                     cookie::time::OffsetDateTime::now_utc() + cookie::time::Duration::days(365),
                 )

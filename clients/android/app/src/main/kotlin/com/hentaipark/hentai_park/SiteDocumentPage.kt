@@ -442,8 +442,15 @@ internal fun SiteDocumentPage(
                 throw e
             } catch (e: Exception) {
                 if (reportFailure && stillActive()) {
+                    val nativeDetail = runCatching {
+                        AndroidSources.get(context, prefs.proxy).lastAccountError()
+                    }.getOrDefault("")
                     notice = LoginSessionLogic.loginErrorMessage(e.javaClass.simpleName, sourceMessage(e))
-                    noticeDetail = "[$stage] ${e.javaClass.simpleName}${e.message?.take(100)?.let { ": $it" }.orEmpty()}"
+                    noticeDetail = buildString {
+                        append("[$stage] ${e.javaClass.simpleName}")
+                        if (nativeDetail.isNotBlank()) append(": ").append(nativeDetail)
+                        else e.message?.take(100)?.takeIf { it.isNotBlank() }?.let { append(": ").append(it) }
+                    }
                 }
             } finally {
                 tempGrant?.close()
