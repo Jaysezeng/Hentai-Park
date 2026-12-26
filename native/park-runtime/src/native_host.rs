@@ -344,14 +344,15 @@ impl NativeHost {
         if let Some(map) = args["headers"].as_object() {
             for (name, value) in map {
                 let key = name.to_ascii_lowercase();
-                if matches!(
-                    key.as_str(),
-                    "cookie" | "authorization" | "proxy-authorization"
-                ) {
+                let value = value.as_str().ok_or(Error::Config)?;
+                // 允许同源已授权站点在浏览器 fetch 中携带 Bearer 令牌（如 X GraphQL 公开客户端令牌），
+                // 仍禁止 Cookie / Proxy-Authorization 及非 Bearer 认证头。
+                if matches!(key.as_str(), "cookie" | "proxy-authorization")
+                    || (key == "authorization" && !value.starts_with("Bearer "))
+                {
                     continue;
                 }
                 HeaderName::from_bytes(name.as_bytes()).map_err(|_| Error::Config)?;
-                let value = value.as_str().ok_or(Error::Config)?;
                 HeaderValue::from_str(value).map_err(|_| Error::Config)?;
                 headers.insert(key, Value::String(value.to_owned()));
             }

@@ -12,8 +12,8 @@ internal object BrowserFastPath {
     /** 浏览器池闲置回收时长（毫秒）；保持轻量空白文档热连接 5 分钟，避免看帖中途销毁重建。 */
     const val BROWSER_IDLE_EVICT_MS: Long = 300_000L
 
-    /** 浏览器池并发上限；不依赖 MULTI_PROFILE，避免多站点互相驱逐与排队阻塞。 */
-    const val BROWSER_MAX_ENTRIES: Int = 3
+    /** 浏览器池并发上限；保持 x.com / abs.twimg.com / api.x.com / linux.do 同时热驻留，避免互相驱逐。 */
+    const val BROWSER_MAX_ENTRIES: Int = 4
 
     /** 验证弹窗自动收口探测间隔（毫秒）。 */
     const val MANUAL_VERIFY_POLL_MS: Long = 250L

@@ -72,10 +72,26 @@ impl SourceService {
             if raw["ok"] == false {
                 let code = raw["error"]["code"].as_str().unwrap_or("ERROR");
                 let msg = raw["error"]["message"].as_str().unwrap_or("");
-                let detail = if msg.is_empty() {
+                let diag = &raw["error"]["diagnostics"];
+                let mut parts = Vec::new();
+                if let Some(transport) = diag["transport"].as_str() {
+                    parts.push(transport);
+                }
+                if let Some(host) = diag["host"].as_str() {
+                    parts.push(host);
+                }
+                if let Some(reason) = diag["reason"].as_str() {
+                    parts.push(reason);
+                }
+                let base = if msg.is_empty() || msg == code {
                     code.to_owned()
                 } else {
                     format!("{code}: {msg}")
+                };
+                let detail = if parts.is_empty() {
+                    base
+                } else {
+                    format!("{base} ({})", parts.join(" "))
                 };
                 *guard = detail.chars().take(240).collect();
             } else {
