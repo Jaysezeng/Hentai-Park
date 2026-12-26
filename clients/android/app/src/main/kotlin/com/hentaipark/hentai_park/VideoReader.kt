@@ -937,6 +937,31 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
         fun fallback() = fetch(entry, input, domains, result, input.optBoolean("allowConfirmation", true),
             input.optBoolean("allowChallenge", true), requestDeadline = requestDeadline)
         if (!canReadDocument(input) || entry.documentConsumed || entry.documentRequest != input.optString("url") || !entry.ready) {
+            // 若刚刚引导打开的 origin 首页处于 Cloudflare 403/503 挑战页，先短暂等待 6 秒静默通过；
+            // 未通过则直接弹出前台自动收口验证窗，避免在后台盲发 fetch 干等 35 秒超时。
+            if (!canReadDocument(input) && entry.ready && !entry.documentConsumed &&
+                (entry.documentStatus == 403 || entry.documentStatus == 503) &&
+                input.optBoolean("allowChallenge", true)) {
+                val originChallengeUntil = minOf(visibleTime() + 6_000L, until)
+                fun pollOrigin() {
+                    if (closed || result.isDone || entries[entry.key] !== entry) return
+                    val currentStatus = entry.view.url?.let { entry.documentStatuses[documentKey(it)] } ?: entry.documentStatus
+                    if (currentStatus in 200..299 && entry.ready) {
+                        entry.documentConsumed = true
+                        fallback()
+                        return
+                    }
+                    if (visibleTime() >= originChallengeUntil) {
+                        entry.ready = false
+                        entry.documentConsumed = true
+                        requireConfirmation(input, result, currentStatus)
+                        return
+                    }
+                    handler.postDelayed(::pollOrigin, 350L)
+                }
+                pollOrigin()
+                return
+            }
             fallback(); return
         }
         val generation = entry.generation

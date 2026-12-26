@@ -1,6 +1,7 @@
 package com.hentaipark.hentai_park
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -214,7 +215,29 @@ internal fun CommentRow(row: JSONObject, children: Map<String,List<JSONObject>>,
                 val text = if (fullText.length > left) fullText.take(left) + "…" else fullText
                 if (part.optString("type") != "image") left -= fullText.length
                 when(part.optString("type")){
-                    "text","quote" -> RemoteText(text,translating,prefs)
+                    "text" -> RemoteText(text,translating,prefs)
+                    "quote" -> Surface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    ) {
+                        Row(Modifier.height(IntrinsicSize.Min)) {
+                            Box(
+                                Modifier
+                                    .width(3.dp)
+                                    .fillMaxHeight()
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
+                            )
+                            Box(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                RemoteText(
+                                    text,
+                                    translating,
+                                    prefs,
+                                    MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
+                                )
+                            }
+                        }
+                    }
                     "image" -> {
                         val address = part.getString("url")
                         OnlinePicture(

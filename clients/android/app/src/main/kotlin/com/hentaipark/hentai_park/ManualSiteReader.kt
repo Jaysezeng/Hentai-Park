@@ -120,7 +120,7 @@ internal fun rememberSiteReader(prefs: ReaderPreferences): ManualSiteReader {
     val reader = remember { ManualSiteReader() }
     reader.prompt?.let { ask ->
         key(ask) {
-            var visiting by remember { mutableStateOf(false) }
+            var visiting by remember { mutableStateOf(true) }
             if (visiting) {
                 val mayRead = remember { ask.page.canReadAgain() }
                 ManualSitePage(ask.page.url(), prefs, if (mayRead) "重新读取原内容" else "完成",
@@ -198,6 +198,7 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
     var web by remember { mutableStateOf<WebView?>(null) }
     var session by remember { mutableStateOf<SiteDocumentSession?>(null) }
     var committing by remember { mutableStateOf(false) }
+    var sawChallenge by remember { mutableStateOf(false) }
     fun allowed(raw: String): Boolean = try {
         val uri = URI(raw)
         uri.scheme.equals("https", true) && uri.host.equals(host, true) &&
@@ -261,10 +262,56 @@ internal fun ManualSitePage(address: String, prefs: ReaderPreferences, action: S
         }
     }
 
+    // 移植自 FluxDo 的自动过盾收口：一旦 Cloudflare 挑战通过并渲染出正常站点页面，自动同步 Cookie 并返回重试。
+    LaunchedEffect(web, session, confirmation, playback) {
+        if (confirmation == null && playback == null) return@LaunchedEffect
+        while (true) {
+            delay(700)
+            val view = web ?: continue
+            val grant = session ?: continue
+            if (!loaded || failure || committing || !grant.active()) continue
+            val currentUrl = view.url?.takeIf(::allowed) ?: continue
+            val probe = suspendCancellableCoroutine<String?> { cont ->
+                view.evaluateJavascript(
+                    """(() => {
+                      const t = (document.title || '').trim();
+                      const h = document.documentElement?.outerHTML || '';
+                      const cf = /^(?:Just a moment|Attention Required|请稍候|請稍候|请稍等|請稍等)/i.test(t) ||
+                        !!document.querySelector('#challenge-form,#cf-challenge-running') ||
+                        /(?:window\.)?_cf_chl_opt\s*=/i.test(h);
+                      if (cf) return 'cf';
+                      if (document.readyState !== 'complete') return 'loading';
+                      if (document.querySelector('#data-preloaded,[data-preloaded]')) return 'ready_preloaded';
+                      return 'ready';
+                    })()""".trimIndent()
+                ) { raw -> if (cont.isActive) cont.resume(raw) }
+            }?.trim('"')
+            if (probe == "cf") {
+                sawChallenge = true
+                continue
+            }
+            val cookies = runCatching { view.siteSessionCookies(currentUrl, listOf(host)) }.getOrDefault(emptyList())
+            val hasClearance = cookies.any { it.startsWith("cf_clearance=", ignoreCase = true) }
+            if (probe == "ready_preloaded" || (probe == "ready" && (sawChallenge || hasClearance))) {
+                delay(400)
+                confirm()
+                return@LaunchedEffect
+            }
+        }
+    }
+
     Dialog(onDismissRequest = { if (!committing) cancel() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                Text(host, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
+                Text(host, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.titleMedium)
+                if (confirmation != null || playback != null) {
+                    Text(
+                        prefs.tr("完成安全验证后会自动返回；若页面已正常显示，可点下方按钮继续"),
+                        Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (failure) {
                     Text(prefs.tr("站点加载失败，请重试"),
                         Modifier.weight(1f).padding(16.dp))

@@ -268,9 +268,102 @@ internal fun FeedArticle(
         }
         itemsIndexed(contentBlocks) { _, block ->
             when (val type = block.optString("type")) {
+                "heading" -> {
+                    Spacer(Modifier.height(4.dp))
+                    RemoteText(
+                        block.optString("text"),
+                        translating,
+                        prefs,
+                        MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        selectable = true,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                "quote" -> {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(Modifier.height(IntrinsicSize.Min)) {
+                            Box(
+                                Modifier
+                                    .width(3.dp)
+                                    .fillMaxHeight()
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.75f))
+                            )
+                            Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                RemoteText(
+                                    block.optString("text"),
+                                    translating,
+                                    prefs,
+                                    MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
+                                    selectable = true,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+                "code" -> {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Box(
+                            Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            androidx.compose.foundation.text.selection.SelectionContainer {
+                                Text(
+                                    block.optString("text"),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        lineHeight = 1.45.em,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
                 "text" -> {
-                    RemoteText(block.optString("text"), translating, prefs,
-                        bodyStyle, selectable = true)
+                    val rawText = block.optString("text")
+                    val isMarkdownQuote = rawText.lines().filter(String::isNotBlank).let { lines ->
+                        lines.isNotEmpty() && lines.all { it.trimStart().startsWith(">") }
+                    }
+                    if (isMarkdownQuote) {
+                        val stripped = rawText.lines().joinToString("\n") { it.trimStart().removePrefix(">").trimStart() }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(Modifier.height(IntrinsicSize.Min)) {
+                                Box(
+                                    Modifier
+                                        .width(3.dp)
+                                        .fillMaxHeight()
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.75f))
+                                )
+                                Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                    RemoteText(
+                                        stripped,
+                                        translating,
+                                        prefs,
+                                        MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
+                                        selectable = true,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        RemoteText(rawText, translating, prefs, bodyStyle, selectable = true)
+                    }
                     Spacer(Modifier.height(12.dp))
                 }
                 "image", "video" -> {

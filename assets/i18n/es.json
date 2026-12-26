@@ -2241,5 +2241,9 @@
   "在下方网页完成登录后会自动获取 Cookie 并返回；若未自动跳转，请点右上角「完成」": "Inicia sesión abajo para sincronizar las cookies automáticamente. Si no se cierra solo, pulsa Listo.",
   "同步中…": "Sincronizando…",
   "手动导入 Cookie": "Importar Cookie",
-  "改用网页登录": "Usar inicio web"
+  "改用网页登录": "Usar inicio web",
+  "浏览器一键授权登录": "Acceso rápido con navegador",
+  "正在完成 LINUX DO 授权登录…": "Completando inicio de sesión en LINUX DO…",
+  "登录失败，请重试": "Error al iniciar sesión, inténtalo de nuevo",
+  "完成安全验证后会自动返回；若页面已正常显示，可点下方按钮继续": "Volverá automáticamente tras verificar; pulsa el botón inferior si la página ya cargó"
 }

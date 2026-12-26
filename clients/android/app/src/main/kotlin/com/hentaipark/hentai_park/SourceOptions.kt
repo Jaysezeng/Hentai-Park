@@ -123,11 +123,21 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
     val managedActive = !disabled && manifest?.optJSONObject("account")?.optBoolean("managedAccount")==true &&
         options.optJSONObject("values")?.optBoolean("managedAccount")==true
     var pendingLogin by rememberSaveable(source) { mutableStateOf(openLogin) }
+    val linuxDoOAuthTick by LinuxDoOAuth.completedCount.collectAsState()
+    LaunchedEffect(linuxDoOAuthTick) {
+        if (linuxDoOAuthTick > 0 && source == "linux_do" && !disabled) {
+            perform {
+                refreshAccount()
+                if (state?.loggedIn == true) onSignedIn?.invoke()
+            }
+        }
+    }
     LaunchedEffect(pendingLogin, busy, manifest, managedActive) {
         val account = manifest?.optJSONObject("account")
         if (pendingLogin && !busy && error == null && account != null) {
             pendingLogin = false
             if (!managedActive && state?.loggedIn != true) {
+                if (source == "linux_do") return@LaunchedEffect
                 val url = resolveLoginUrl(account, manifest, options)
                 when {
                     url.isNotBlank() -> { webLogin = true; document = url }
@@ -190,10 +200,23 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                if(loginUrl.isNotBlank()) Button(enabled=!busy, onClick={
-                                    webLogin=true
-                                    document=loginUrl
-                                }) { Text(prefs.tr("网页登录")) }
+                                if (source == "linux_do") {
+                                    Button(enabled = !busy, onClick = {
+                                        scope.launch {
+                                            val launched = LinuxDoOAuth.startAuthorize(context)
+                                            if (!launched) error = "无法打开原站，请稍后重试"
+                                        }
+                                    }) { Text(prefs.tr("浏览器一键授权登录")) }
+                                    if (loginUrl.isNotBlank()) FilledTonalButton(enabled = !busy, onClick = {
+                                        webLogin = true
+                                        document = loginUrl
+                                    }) { Text(prefs.tr("网页登录")) }
+                                } else {
+                                    if(loginUrl.isNotBlank()) Button(enabled=!busy, onClick={
+                                        webLogin=true
+                                        document=loginUrl
+                                    }) { Text(prefs.tr("网页登录")) }
+                                }
                                 if(fields.isNotEmpty()) OutlinedButton(enabled=!busy, onClick={ signing = true }) {
                                     Text(prefs.tr(if (account.optString("type") == "cookies") "手动导入 Cookie" else "登录"))
                                 }

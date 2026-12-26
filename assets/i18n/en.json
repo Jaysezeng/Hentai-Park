@@ -2241,5 +2241,9 @@
   "在下方网页完成登录后会自动获取 Cookie 并返回；若未自动跳转，请点右上角「完成」": "Sign in below to sync cookies automatically. If it does not close automatically, tap Done.",
   "同步中…": "Syncing…",
   "手动导入 Cookie": "Import Cookie",
-  "改用网页登录": "Use web sign-in"
+  "改用网页登录": "Use web sign-in",
+  "浏览器一键授权登录": "One-tap Browser Sign-in",
+  "正在完成 LINUX DO 授权登录…": "Completing LINUX DO sign-in…",
+  "登录失败，请重试": "Sign-in failed, please retry",
+  "完成安全验证后会自动返回；若页面已正常显示，可点下方按钮继续": "Returns automatically after verification; tap the button below if the page is already loaded"
 }

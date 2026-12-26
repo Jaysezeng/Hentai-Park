@@ -657,6 +657,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent:android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        LinuxDoOAuth.handleRedirect(applicationContext, intent.data)
         if(intent.action==OPEN_SUBSCRIPTIONS || intent.action==OPEN_LIBRARY_UPDATES) {
             subscriptionLink=intent.action==OPEN_SUBSCRIPTIONS
             libraryLink=intent.action==OPEN_LIBRARY_UPDATES
@@ -686,6 +687,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        LinuxDoOAuth.handleRedirect(applicationContext, intent?.data)
         libraryLink=intent.action==OPEN_LIBRARY_UPDATES
         authPending = savedInstanceState?.getBoolean("credentialPending") == true
         subscriptionLink=intent.action==OPEN_SUBSCRIPTIONS
@@ -764,6 +766,33 @@ class MainActivity : ComponentActivity() {
                 return@setContent
             }
             val (prefs, store) = state
+            val pendingLinuxDoAuth by LinuxDoOAuth.pending.collectAsState()
+            LaunchedEffect(pendingLinuxDoAuth, prefs) {
+                val cb = pendingLinuxDoAuth ?: return@LaunchedEffect
+                LinuxDoOAuth.consume(cb.id)
+                android.widget.Toast.makeText(
+                    this@MainActivity,
+                    prefs.tr("正在完成 LINUX DO 授权登录…"),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+                try {
+                    val account = sourceCall(this@MainActivity, prefs.proxy) { s, r ->
+                        s.signIn("linux_do", mapOf("_t" to "otp:${cb.otp}:${cb.apiKey}"), r)
+                            .also { HomeSnapshots.invalidate(this@MainActivity, "linux_do") }
+                    }
+                    if (account.loggedIn) {
+                        LinuxDoOAuth.notifyCompleted()
+                        val msg = if (account.name.isNotBlank()) "${prefs.tr("已登录")} · ${account.name}" else prefs.tr("已登录")
+                        android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    } else {
+                        android.widget.Toast.makeText(this@MainActivity, prefs.tr("登录失败，请重试"), android.widget.Toast.LENGTH_LONG).show()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.widget.Toast.makeText(this@MainActivity, prefs.tr(sourceMessage(e)), android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
             LaunchedEffect(prefs) {
                 val notify = try { RuntimeJournal.takeStartupNotice() }
                     catch (e: CancellationException) { throw e }

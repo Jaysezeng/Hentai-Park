@@ -76,6 +76,61 @@
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
+  function formatRelativeTime(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const diffSec = Math.floor((Date.now() - d.getTime()) / 1000);
+    if (diffSec < 60) return '刚刚';
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}分钟前`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}小时前`;
+    if (diffSec < 172800) return '昨天';
+    const pad = n => String(n).padStart(2, '0');
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  function decodeHtmlEntities(str) {
+    return String(str || '')
+      .replace(/&quot;/g, '"')
+      .replace(/&#34;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&apos;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&');
+  }
+
+  // 移植自 FluxDo PreloadedHtmlParser：当页面返回 HTML 时直接提取 <script id="data-preloaded"> 中的预加载 JSON。
+  function extractPreloadedJson(html) {
+    if (!html || typeof html !== 'string') return null;
+    let raw = null;
+    const scriptMatch = /<script\b[^>]*\bid=["']data-preloaded["'][^>]*>([\s\S]*?)<\/script>/i.exec(html);
+    if (scriptMatch && scriptMatch[1]) {
+      raw = scriptMatch[1].trim();
+    } else {
+      const attrMatch = /\bdata-preloaded=(["'])([\s\S]*?)\1/i.exec(html);
+      if (attrMatch && attrMatch[2]) {
+        raw = decodeHtmlEntities(attrMatch[2].trim());
+      }
+    }
+    if (!raw) return null;
+    try {
+      const outer = JSON.parse(raw);
+      if (!outer || typeof outer !== 'object') return null;
+      const decoded = {};
+      for (const [k, v] of Object.entries(outer)) {
+        if (typeof v === 'string') {
+          try { decoded[k] = JSON.parse(v); } catch (_) { decoded[k] = v; }
+        } else {
+          decoded[k] = v;
+        }
+      }
+      return decoded;
+    } catch (_) {
+      return null;
+    }
+  }
+
   function cleanUrl(raw, allowAvatar = false) {
     if (!raw) return '';
     const s = String(raw).trim();
@@ -203,12 +258,18 @@
           continue;
         }
         if (tag === 'pre') {
-          pushText(child.textContent || '');
+          const codeText = (child.textContent || '').replace(/\r/g, '').trim();
+          if (codeText) blocks.push({ type: 'code', text: codeText });
           continue;
         }
         if (tag === 'blockquote' || child.classList?.contains('quote')) {
-          const qt = extractNodeText(child).trim();
-          if (qt) pushText('> ' + qt.replace(/\n/g, '\n> '));
+          const qt = extractNodeText(child).replace(/\r/g, '').trim();
+          if (qt) blocks.push({ type: 'quote', text: qt });
+          continue;
+        }
+        if (/^h[1-6]$/.test(tag)) {
+          const headingText = extractNodeText(child).trim();
+          if (headingText) blocks.push({ type: 'heading', text: headingText });
           continue;
         }
         if (child.querySelector && child.querySelector('img:not(.emoji), .lightbox-wrapper')) {
@@ -242,15 +303,16 @@
     const views = Number(topic.views || 0);
     const likes = Number(topic.like_count || 0);
     const dateText = formatDate(topic.bumped_at || topic.last_posted_at || topic.created_at);
+    const relTime = formatRelativeTime(topic.bumped_at || topic.last_posted_at || topic.created_at);
 
     const parts = [];
-    if (catName) parts.push(catName);
+    if (catName) parts.push(`[${catName}]`);
     if (author) parts.push(author);
     if (tags.length) parts.push(tags.slice(0, 3).map(t => '#' + t).join(' '));
     parts.push('💬' + replies);
     if (likes > 0) parts.push('❤' + likes);
     if (views > 0) parts.push('👁' + views);
-    if (dateText) parts.push(dateText.slice(5));
+    if (relTime) parts.push(relTime);
 
     return {
       id,
@@ -328,7 +390,7 @@
   Park.register({
     key: 'linux_do',
     name: 'LINUX DO',
-    version: '0.0.3',
+    version: '0.0.4',
     minAppVersion: '0.13.6',
     type: 'article',
     category: 'forum',
@@ -370,7 +432,49 @@
       requiredCookies: ['_t'],
       fields: [{ key: '_t', label: '_t (Cookie)', secret: true }],
       async login(values) {
-        const token = extractTokenFromInput(values && values._t);
+        const raw = String(values && values._t || '').trim();
+        if (raw.startsWith('otp:')) {
+          // 移植自 FluxDo UserApiKeyService.redeemOtp：用一次性 OTP 兑换正式 _t Cookie 并立即吊销零权限临时 key。
+          const parts = raw.split(':');
+          const otp = (parts[1] || '').trim();
+          const apiKey = (parts[2] || '').trim();
+          if (!/^[0-9a-fA-F]+$/.test(otp)) {
+            throw Park.error('LOGIN_REQUIRED', '未检测到有效登录状态，请使用网页登录或检查 _t Cookie');
+          }
+          const csrfRes = await this.http.get(HOME + '/session/csrf', {
+            timeout: 25000,
+            headers: {
+              Accept: 'application/json, text/javascript, */*; q=0.01',
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+          });
+          let csrf = '';
+          try { csrf = csrfRes.json()?.csrf || ''; } catch (_) {}
+          if (!csrf) {
+            throw Park.error('LOGIN_REQUIRED', '未检测到有效登录状态，请使用网页登录或检查 _t Cookie');
+          }
+          await this.http.post(HOME + '/session/otp/' + otp, {
+            timeout: 25000,
+            headers: {
+              'X-CSRF-Token': csrf,
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+          });
+          if (apiKey) {
+            try {
+              await this.http.post(HOME + '/user-api-key/revoke', {
+                timeout: 15000,
+                headers: { 'User-Api-Key': apiKey },
+              });
+            } catch (_) {}
+          }
+          const st = await this.fetchSession();
+          if (!st.loggedIn) {
+            throw Park.error('LOGIN_REQUIRED', '未检测到有效登录状态，请使用网页登录或检查 _t Cookie');
+          }
+          return { name: st.name };
+        }
+        const token = extractTokenFromInput(raw);
         if (token) {
           await this.cookies.set(HOME + '/', { _t: token });
         }
@@ -625,6 +729,14 @@
       try {
         return res.json();
       } catch (_) {
+        const preloaded = extractPreloadedJson(rawBody);
+        if (preloaded) {
+          const listKey = Object.keys(preloaded).find(k => k === 'topic_list' || k.startsWith('topic_list_'));
+          if (listKey && preloaded[listKey]) return preloaded[listKey];
+          const topicKey = Object.keys(preloaded).find(k => k.startsWith('topic_'));
+          if (topicKey && preloaded[topicKey]) return preloaded[topicKey];
+          return preloaded;
+        }
         throw Park.error('PARSE', '话题列表解析失败');
       }
     },
